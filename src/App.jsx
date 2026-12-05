@@ -31,11 +31,13 @@ import {
   Users,
   LogOut as LogOutIcon,
   Zap,
-  Archive
+  Archive,
+  Camera
 } from 'lucide-react';
 
 const FLEET_PAGE_SIZE = 9;
 const LOGS_PAGE_SIZE = 10;
+const CAMERA_PREVIEW_URL = import.meta.env.VITE_CAMERA_URL || 'http://10.42.0.1:8080/';
 const TelemetryChart = React.lazy(() => import('./components/TelemetryChart.jsx'));
 
 function PaginationControls({ currentPage, pageSize, totalItems, onPageChange }) {
@@ -494,15 +496,28 @@ export default function App() {
                   <h2 className="text-3xl font-extrabold text-[#1c1917] tracking-tight mt-1">Water Pump Stations</h2>
                   <p className="text-xs text-[#44403c] font-bold mt-1">Select a station to open real-time 6-line insulation diagnostics</p>
                 </div>
-                {isAdmin && (
-                  <button 
-                    onClick={() => setShowAddMotorModal(true)}
-                    className="px-4 py-2 bg-[#1c1917] hover:bg-black text-[#fbf9f5] text-xs font-bold tracking-widest uppercase transition flex items-center gap-2 cursor-pointer shadow-sm"
+                <div className="flex flex-wrap gap-3">
+                  <a
+                    href={CAMERA_PREVIEW_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-4 py-2 border-2 border-purple-700 text-purple-900 hover:bg-purple-50 text-xs font-bold tracking-widest uppercase transition flex items-center gap-2 shadow-sm"
                   >
-                    <Plus className="w-4 h-4" /> ADD MOTOR
-                  </button>
-                )}
+                    <Camera className="w-4 h-4" /> OPEN LIVE CAMERA
+                  </a>
+                  {isAdmin && (
+                    <button
+                      onClick={() => setShowAddMotorModal(true)}
+                      className="px-4 py-2 bg-[#1c1917] hover:bg-black text-[#fbf9f5] text-xs font-bold tracking-widest uppercase transition flex items-center gap-2 cursor-pointer shadow-sm"
+                    >
+                      <Plus className="w-4 h-4" /> ADD MOTOR
+                    </button>
+                  )}
+                </div>
               </div>
+              <p className="-mt-5 text-[10px] font-bold text-[#57534e]">
+                Connect to the YUTA-Setup Wi-Fi to view the camera preview.
+              </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
                 {paginatedMotors.map((m) => {

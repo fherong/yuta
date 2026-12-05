@@ -101,6 +101,8 @@ Each Arduino test record is committed to a local SQLite queue before cloud sync.
 
 The website is a React application built with Vite and ESLint.
 
+The fleet screen's **Open Live Camera** button opens the camera preview on the YUTA-Setup hotspot at `http://10.42.0.1:8080/`. For a different Pi address, set `VITE_CAMERA_URL` when building the website.
+
 Currently, two official plugins are available:
 
 - [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
