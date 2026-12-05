@@ -27,7 +27,6 @@ import {
   LayoutGrid,
   Activity,
   FileText,
-  ShieldCheck,
   Users,
   LogOut as LogOutIcon,
   Zap,
@@ -125,7 +124,6 @@ export default function App() {
     ...(selectedMotor ? [
       { id: 'overview', label: 'MONITOR', icon: Activity, section: 'station' },
       { id: 'telemetry', label: 'LOGS', icon: FileText, section: 'station' },
-      { id: 'safety', label: 'INTERLOCKS', icon: ShieldCheck, section: 'station' },
     ] : []),
     ...(isAdmin ? [
       { id: 'settings', label: 'USERS & ACCESS', mobileLabel: 'ACCESS', icon: Users, section: 'global' }
@@ -818,31 +816,7 @@ export default function App() {
             </motion.div>
           )}
 
-          {/* TAB 4: SAFETY INTERLOCKS */}
-          {activeTab === 'safety' && selectedMotor && (
-            <motion.div key="safety" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-6 max-w-4xl mx-auto">
-              <button onClick={handleCloseActiveMotor} className="inline-flex items-center gap-2 text-xs font-bold tracking-widest text-[#57534e] hover:text-[#1c1917] uppercase cursor-pointer">
-                <ArrowLeft className="w-4 h-4" /> FLEET OVERVIEW
-              </button>
-              <h2 className="text-2xl font-black uppercase">Safety Interlocks: {selectedMotor.motor_name}</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-                <div className="border-2 border-[#e2d8cd] p-6 bg-[#f8f5ee]">
-                  <span className="text-xs uppercase font-bold text-[#57534e]">INTERLOCK 01</span>
-                  <h3 className="text-sm font-black mt-1">NC AUXILIARY CONTACT</h3>
-                  <p className="text-xs text-[#57534e] mt-2">Monitors contactor disconnect state to ensure zero backfeed potential.</p>
-                  <p className="text-xs font-black text-emerald-800 mt-4">STATUS: CONFIRMED DE-ENERGIZED</p>
-                </div>
-                <div className="border-2 border-[#e2d8cd] p-6 bg-[#f8f5ee]">
-                  <span className="text-xs uppercase font-bold text-[#57534e]">INTERLOCK 02</span>
-                  <h3 className="text-sm font-black mt-1">ZMPT101B VOLTAGE SENSOR</h3>
-                  <p className="text-xs text-[#57534e] mt-2">Galvanically isolated sensing verifying zero residual line voltage.</p>
-                  <p className="text-xs font-black text-emerald-800 mt-4">STATUS: 0.00 VAC (SAFE)</p>
-                </div>
-              </div>
-            </motion.div>
-          )}
-
-          {/* TAB 5: USERS & ACCESS */}
+          {/* TAB 4: USERS & ACCESS */}
           {activeTab === 'settings' && isAdmin && (
             <motion.div key="settings" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-8 max-w-4xl mx-auto">
               <div className="border-b-2 border-[#e2d8cd] pb-6">
