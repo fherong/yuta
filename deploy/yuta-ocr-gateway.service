@@ -1,8 +1,5 @@
 [Unit]
 Description=YUTA OCR Arduino gateway and camera preview
-Wants=network-online.target
-After=network-online.target
-
 [Service]
 Type=simple
 User=@SERVICE_USER@

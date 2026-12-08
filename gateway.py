@@ -471,7 +471,11 @@ def run_ocr_gateway(
 
                         if line == "LIST?":
                             try:
-                                gatewayy.send_motor_list(arduino, motor_session or session)
+                                gatewayy.send_motor_list(
+                                    arduino,
+                                    motor_session or session,
+                                    queue,
+                                )
                             except request_exception as error:
                                 print(f"Firebase motor retrieval failed: {error}")
                                 arduino.write(b"END\n")
@@ -480,7 +484,7 @@ def run_ocr_gateway(
 
                         if line == "EMPLOYEES?":
                             try:
-                                gatewayy.send_employee_list(arduino, session)
+                                gatewayy.send_employee_list(arduino, session, queue)
                             except request_exception as error:
                                 print(f"Firebase employee retrieval failed: {error}")
                                 arduino.write(b"EMPLOYEE_ERROR|UNAVAILABLE\nEND\n")
@@ -496,6 +500,7 @@ def run_ocr_gateway(
                                         parts[1],
                                         parts[2],
                                         session,
+                                        queue,
                                     )
                                 except request_exception as error:
                                     print(f"Employee authentication failed: {error}")

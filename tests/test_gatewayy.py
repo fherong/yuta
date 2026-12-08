@@ -15,6 +15,7 @@ from gatewayy import (
     flush_pending_records,
     send_ack,
     send_employee_list,
+    send_motor_list,
 )
 
 
@@ -87,6 +88,97 @@ class EmployeeProtocolTests(unittest.TestCase):
         self.assertIn(b"EMPLOYEE|EMP-2026-081|Ari Tech|081\n", output)
         self.assertIn(b"END\n", output)
         self.assertNotIn(b"48213679", output)
+
+    def test_employee_list_and_pin_verifier_are_available_after_reboot_offline(self):
+        users = {
+            "EMP-2026-014": {
+                "fullname": "Ari Tech",
+                "role": "Employee",
+                "pin": "12345678",
+            },
+            "ADM-2026-003": {
+                "fullname": "Site Admin",
+                "role": "Admin",
+                "pin": "87654321",
+            },
+        }
+        response = Mock()
+        response.json.return_value = users
+        online_session = Mock()
+        online_session.get.return_value = response
+        offline_session = Mock()
+        offline_session.get.side_effect = requests.ConnectionError("offline")
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "telemetry.sqlite3"
+            queue = TelemetryQueue(path)
+            send_employee_list(Mock(), online_session, queue)
+
+            stored_bytes = path.read_bytes()
+            self.assertNotIn(b"12345678", stored_bytes)
+            self.assertNotIn(b"87654321", stored_bytes)
+
+            reopened_queue = TelemetryQueue(path)
+            arduino = Mock()
+            send_employee_list(arduino, offline_session, reopened_queue)
+            output = b"".join(call.args[0] for call in arduino.write.call_args_list)
+
+            self.assertIn(b"EMPLOYEE|EMP-2026-014|Ari Tech|014\n", output)
+            self.assertNotIn(b"Site Admin", output)
+            self.assertNotIn(b"12345678", output)
+            self.assertTrue(
+                authenticate_employee(
+                    "EMP-2026-014",
+                    "12345678",
+                    offline_session,
+                    reopened_queue,
+                )
+            )
+            self.assertFalse(
+                authenticate_employee(
+                    "EMP-2026-014",
+                    "00000000",
+                    offline_session,
+                    reopened_queue,
+                )
+            )
+            self.assertFalse(
+                authenticate_employee(
+                    "EMP-2026-999",
+                    "12345678",
+                    offline_session,
+                    reopened_queue,
+                )
+            )
+
+    def test_motor_list_is_cached_and_served_after_reboot_offline(self):
+        response = Mock()
+        response.json.return_value = {
+            "motor-001": {
+                "motor_name": "Pump 1",
+                "rated_voltage": "480V",
+            }
+        }
+        online_session = Mock()
+        online_session.get.return_value = response
+        offline_session = Mock()
+        offline_session.get.side_effect = requests.ConnectionError("offline")
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "telemetry.sqlite3"
+            queue = TelemetryQueue(path)
+            online_arduino = Mock()
+            send_motor_list(online_arduino, online_session, queue)
+
+            reopened_queue = TelemetryQueue(path)
+            offline_arduino = Mock()
+            send_motor_list(offline_arduino, offline_session, reopened_queue)
+            output = b"".join(
+                call.args[0] for call in offline_arduino.write.call_args_list
+            )
+
+        self.assertIn(b"MOTOR|motor-001|Pump 1|480\n", output)
+        self.assertIn(b"END\n", output)
 
     def test_authenticates_current_employee_pin_and_rejects_other_roles(self):
         response = Mock()

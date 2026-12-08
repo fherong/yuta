@@ -1,3 +1,4 @@
+import hashlib
 import hmac
 import json
 import os
@@ -98,59 +99,68 @@ def fetch_motors(session):
     return motors
 
 
-def send_motor_list(arduino, session):
-    print("Arduino requested motor list.")
+def normalize_motor_records(motors):
+    if not isinstance(motors, dict):
+        return []
 
-    motors = fetch_motors(session)
-
-    sent_count = 0
-
+    records = []
     for motor_id, motor_data in motors.items():
-
         if not isinstance(motor_data, dict):
             continue
 
         motor_name = str(
-            motor_data.get(
-                "motor_name",
-                motor_data.get("name", motor_id)
-            )
+            motor_data.get("motor_name", motor_data.get("name", motor_id))
         )
-
-        # Prevent serial protocol delimiter conflicts.
         motor_name = (
             motor_name
             .replace("|", " ")
             .replace("\n", " ")
             .replace("\r", " ")
         )
+        records.append({
+            "motorId": str(motor_id).replace("|", "_"),
+            "motorName": motor_name,
+            "ratedVoltage": get_motor_voltage(motor_data),
+        })
 
-        motor_id = str(motor_id).replace("|", "_")
+    return records
 
-        rated_voltage = get_motor_voltage(motor_data)
 
+def send_motor_list(arduino, session, queue=None):
+    print("Arduino requested motor list.")
+
+    try:
+        records = normalize_motor_records(fetch_motors(session))
+        if queue is not None:
+            queue.cache_motors(records)
+    except (requests.ConnectionError, requests.Timeout):
+        if queue is None:
+            raise
+        records = queue.cached_motors()
+        if records is None:
+            raise
+        print("Firebase unavailable; using the last cached motor list.")
+
+    for record in records:
         message = (
-            f"MOTOR|{motor_id}|{motor_name}|"
-            f"{rated_voltage:g}\n"
+            f"MOTOR|{record['motorId']}|{record['motorName']}|"
+            f"{record['ratedVoltage']:g}\n"
         )
-
         arduino.write(message.encode("utf-8"))
         arduino.flush()
-
         print(
-            f"Sent motor: {motor_name} "
-            f"({rated_voltage:g} V)"
+            f"Sent motor: {record['motorName']} "
+            f"({record['ratedVoltage']:g} V)"
         )
-
-        sent_count += 1
 
     arduino.write(b"END\n")
     arduino.flush()
 
     print(
         f"Motor list transmission completed: "
-        f"{sent_count} motor(s)."
+        f"{len(records)} motor(s)."
     )
+    return len(records)
 
 
 def eligible_employees(users):
@@ -200,9 +210,42 @@ def fetch_eligible_employees(session):
     return eligible_employees(response.json())
 
 
-def send_employee_list(arduino, session):
+def _employee_accounts(users):
+    if not isinstance(users, dict):
+        return []
+
+    accounts = []
+    for employee in eligible_employees(users):
+        account = users.get(employee["employeeId"])
+        if not isinstance(account, dict):
+            continue
+        accounts.append({
+            **employee,
+            "pin": str(account["pin"]).strip(),
+        })
+    return accounts
+
+
+def send_employee_list(arduino, session, queue=None):
     print("Arduino requested eligible employee list.")
-    employees = fetch_eligible_employees(session)
+    try:
+        response = session.get(
+            f"{FIREBASE_DATABASE_URL}/users.json",
+            params=firebase_params(),
+            timeout=10,
+        )
+        response.raise_for_status()
+        users = response.json()
+        employees = eligible_employees(users)
+        if queue is not None:
+            queue.cache_employees(_employee_accounts(users))
+    except (requests.ConnectionError, requests.Timeout):
+        if queue is None:
+            raise
+        employees = queue.cached_employees()
+        if employees is None:
+            raise
+        print("Firebase unavailable; using the last cached employee list.")
 
     for employee in employees:
         employee_id = employee["employeeId"]
@@ -218,17 +261,25 @@ def send_employee_list(arduino, session):
     return len(employees)
 
 
-def authenticate_employee(employee_id, pin, session):
+def authenticate_employee(employee_id, pin, session, queue=None):
     if not employee_id or not re.fullmatch(r"[0-9]{8,12}", str(pin)):
         return False
 
-    response = session.get(
-        f"{FIREBASE_DATABASE_URL}/users/{quote(str(employee_id), safe='')}.json",
-        params=firebase_params(),
-        timeout=10,
-    )
-    response.raise_for_status()
-    account = response.json()
+    try:
+        response = session.get(
+            f"{FIREBASE_DATABASE_URL}/users/{quote(str(employee_id), safe='')}.json",
+            params=firebase_params(),
+            timeout=10,
+        )
+        response.raise_for_status()
+        account = response.json()
+    except (requests.ConnectionError, requests.Timeout):
+        if queue is None:
+            raise
+        authenticated = queue.authenticate_cached_employee(employee_id, str(pin))
+        if not authenticated:
+            print("Offline employee login rejected; no matching cached PIN verifier.")
+        return authenticated
 
     if not isinstance(account, dict):
         return False
@@ -242,6 +293,13 @@ def authenticate_employee(employee_id, pin, session):
     clean_pin = str(stored_pin).strip()
     if not re.fullmatch(r"[0-9]{8,12}", clean_pin):
         return False
+
+    if queue is not None:
+        queue.cache_employee({
+            "employeeId": str(employee_id),
+            "fullname": str(account.get("fullname", "")).strip(),
+            "pin": clean_pin,
+        })
 
     return hmac.compare_digest(clean_pin, str(pin))
 
@@ -276,7 +334,35 @@ class TelemetryQueue:
                 )
                 """
             )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS cached_motors (
+                    motor_id TEXT PRIMARY KEY,
+                    motor_name TEXT NOT NULL,
+                    rated_voltage REAL NOT NULL
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS cached_employees (
+                    employee_id TEXT PRIMARY KEY,
+                    fullname TEXT NOT NULL,
+                    pin_salt TEXT NOT NULL,
+                    pin_verifier TEXT NOT NULL
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS cache_metadata (
+                    cache_name TEXT PRIMARY KEY,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
             connection.commit()
+        os.chmod(self.path, 0o600)
 
     def enqueue(self, record):
         record_id = f"{time.time_ns():016x}{uuid.uuid4().hex}"
@@ -317,6 +403,172 @@ class TelemetryQueue:
             ).fetchone()
 
         return row is not None
+
+    def cache_motors(self, records):
+        with closing(sqlite3.connect(self.path, timeout=30)) as connection:
+            connection.execute("PRAGMA synchronous=FULL")
+            connection.execute("DELETE FROM cached_motors")
+            connection.executemany(
+                """
+                INSERT INTO cached_motors (motor_id, motor_name, rated_voltage)
+                VALUES (?, ?, ?)
+                """,
+                [
+                    (record["motorId"], record["motorName"], record["ratedVoltage"])
+                    for record in records
+                ],
+            )
+            connection.execute(
+                """
+                INSERT OR REPLACE INTO cache_metadata (cache_name, updated_at)
+                VALUES ('motors', ?)
+                """,
+                (_utc_timestamp(),),
+            )
+            connection.commit()
+
+    def cached_motors(self):
+        with closing(sqlite3.connect(self.path, timeout=30)) as connection:
+            cached = connection.execute(
+                "SELECT 1 FROM cache_metadata WHERE cache_name = 'motors'"
+            ).fetchone()
+            if cached is None:
+                return None
+            rows = connection.execute(
+                """
+                SELECT motor_id, motor_name, rated_voltage
+                FROM cached_motors ORDER BY rowid
+                """
+            ).fetchall()
+
+        return [
+            {
+                "motorId": motor_id,
+                "motorName": motor_name,
+                "ratedVoltage": rated_voltage,
+            }
+            for motor_id, motor_name, rated_voltage in rows
+        ]
+
+    def cache_employees(self, employees):
+        with closing(sqlite3.connect(self.path, timeout=30)) as connection:
+            connection.execute("PRAGMA synchronous=FULL")
+            connection.execute("DELETE FROM cached_employees")
+            for employee in employees:
+                self._insert_cached_employee(connection, employee)
+            connection.execute(
+                """
+                INSERT OR REPLACE INTO cache_metadata (cache_name, updated_at)
+                VALUES ('employees', ?)
+                """,
+                (_utc_timestamp(),),
+            )
+            connection.commit()
+
+    def cache_employee(self, employee):
+        employee_id = str(employee.get("employeeId", "")).strip()
+        fullname = str(employee.get("fullname", "")).strip()
+        fullname = (
+            fullname
+            .replace("|", " ")
+            .replace("\n", " ")
+            .replace("\r", " ")
+        )
+        if (
+            not employee_id
+            or "|" in employee_id
+            or not fullname
+            or not re.fullmatch(r"[0-9]{8,12}", str(employee.get("pin", "")))
+        ):
+            return
+
+        employee = {
+            "employeeId": employee_id,
+            "fullname": fullname,
+            "pin": str(employee["pin"]).strip(),
+        }
+        with closing(sqlite3.connect(self.path, timeout=30)) as connection:
+            connection.execute("PRAGMA synchronous=FULL")
+            self._insert_cached_employee(connection, employee)
+            connection.execute(
+                """
+                INSERT OR REPLACE INTO cache_metadata (cache_name, updated_at)
+                VALUES ('employees', ?)
+                """,
+                (_utc_timestamp(),),
+            )
+            connection.commit()
+
+    @staticmethod
+    def _insert_cached_employee(connection, employee):
+        pin = str(employee["pin"]).strip()
+        salt = os.urandom(16)
+        verifier = _derive_pin_verifier(pin, salt)
+        connection.execute(
+            """
+            INSERT OR REPLACE INTO cached_employees
+                (employee_id, fullname, pin_salt, pin_verifier)
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                str(employee["employeeId"]),
+                str(employee["fullname"]),
+                salt.hex(),
+                verifier.hex(),
+            ),
+        )
+
+    def cached_employees(self):
+        with closing(sqlite3.connect(self.path, timeout=30)) as connection:
+            cached = connection.execute(
+                "SELECT 1 FROM cache_metadata WHERE cache_name = 'employees'"
+            ).fetchone()
+            if cached is None:
+                return None
+            rows = connection.execute(
+                """
+                SELECT employee_id, fullname
+                FROM cached_employees ORDER BY fullname COLLATE NOCASE
+                """
+            ).fetchall()
+
+        return [
+            {"employeeId": employee_id, "fullname": fullname}
+            for employee_id, fullname in rows
+        ]
+
+    def authenticate_cached_employee(self, employee_id, pin):
+        with closing(sqlite3.connect(self.path, timeout=30)) as connection:
+            row = connection.execute(
+                """
+                SELECT pin_salt, pin_verifier
+                FROM cached_employees WHERE employee_id = ?
+                """,
+                (str(employee_id),),
+            ).fetchone()
+        if row is None:
+            return False
+
+        salt, expected_verifier = row
+        actual_verifier = _derive_pin_verifier(
+            pin,
+            bytes.fromhex(salt),
+        ).hex()
+        return hmac.compare_digest(expected_verifier, actual_verifier)
+
+
+def _utc_timestamp():
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _derive_pin_verifier(pin, salt):
+    return hashlib.pbkdf2_hmac(
+        "sha256",
+        pin.encode("utf-8"),
+        salt,
+        600_000,
+        dklen=32,
+    )
 
 
 # =====================================================
@@ -467,7 +719,8 @@ def run_gateway():
 
                                 send_motor_list(
                                     arduino,
-                                    session
+                                    session,
+                                    queue,
                                 )
 
                             except requests.RequestException as error:
@@ -489,7 +742,7 @@ def run_gateway():
                         if line == "EMPLOYEES?":
 
                             try:
-                                send_employee_list(arduino, session)
+                                send_employee_list(arduino, session, queue)
 
                             except requests.RequestException as error:
                                 print("Firebase employee retrieval failed:", error)
@@ -508,6 +761,7 @@ def run_gateway():
                                         parts[1],
                                         parts[2],
                                         session,
+                                        queue,
                                     )
                                 except requests.RequestException as error:
                                     print("Employee authentication failed: Firebase unavailable.", error)
