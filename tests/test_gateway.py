@@ -93,7 +93,10 @@ class OCRReadingTests(unittest.TestCase):
             base_url = f"http://127.0.0.1:{server.address[1]}"
             with urlopen(f"{base_url}/", timeout=2) as response:
                 page = response.read().decode("utf-8")
-            self.assertIn("Y.U.T.A. CAMERA PREVIEW", page)
+            self.assertIn("Y.U.T.A. Telemetry System", page)
+            self.assertIn("Camera Preview", page)
+            self.assertIn("#fbf9f5", page)
+            self.assertIn("[hidden] { display: none !important; }", page)
             self.assertIn("ocr-box", page)
             self.assertIn("unit-box", page)
             self.assertIn("Set up site Wi-Fi", page)

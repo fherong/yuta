@@ -110,52 +110,86 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#171717">
+  <meta name="theme-color" content="#fbf9f5">
   <title>YUTA Camera Preview</title>
   <style>
-    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #171717; color: #f5f5f4; }
+    :root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", Arial, sans-serif; background: #fbf9f5; color: #1c1917; }
     * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 1rem; }
-    main { width: min(100%, 900px); }
-    h1 { font-size: 1.2rem; letter-spacing: .12em; margin: 0 0 .4rem; }
-    p { color: #d6d3d1; font-size: .9rem; margin: 0 0 1rem; }
-    .status { color: #86efac; font-weight: 700; min-height: 1.5rem; }
-    .frame { position: relative; overflow: hidden; background: #292524; border: 1px solid #57534e; }
-    img { display: block; width: 100%; height: auto; min-height: 180px; object-fit: contain; }
+    body { margin: 0; min-height: 100vh; background: #fbf9f5; }
+    main { width: min(100%, 1080px); margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); }
+    .page-header { display: flex; align-items: center; gap: 1rem; border-bottom: 2px solid #e2d8cd; padding-bottom: 1.25rem; margin-bottom: 1.5rem; }
+    .brand-mark { display: grid; place-items: center; flex: 0 0 3rem; height: 3rem; background: #ede5d8; border: 1px solid #cbd5e1; color: #581c87; font-size: 1rem; font-weight: 900; letter-spacing: -.08em; }
+    .eyebrow { margin: 0 0 .2rem; color: #57534e; font-size: .65rem; font-weight: 800; letter-spacing: .2em; text-transform: uppercase; }
+    h1 { margin: 0; color: #1c1917; font-size: clamp(1.25rem, 3vw, 1.8rem); font-weight: 900; letter-spacing: -.04em; }
+    .subtitle { color: #57534e; font-size: .85rem; margin: .35rem 0 0; }
+    .preview-card, details { border: 2px solid #e2d8cd; background: #f8f5ee; box-shadow: 0 2px 6px #1c19170d; }
+    .preview-card { padding: clamp(.85rem, 2.5vw, 1.5rem); }
+    .preview-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .85rem; }
+    .section-label { color: #57534e; font-size: .65rem; font-weight: 800; letter-spacing: .18em; text-transform: uppercase; }
+    .status { display: inline-flex; align-items: center; gap: .45rem; min-height: 1.8rem; padding: .25rem .65rem; border: 1px solid #a7f3d0; background: #d1fae5; color: #065f46; font-size: .68rem; font-weight: 900; letter-spacing: .1em; }
+    .status::before { content: ""; width: .45rem; height: .45rem; border-radius: 50%; background: #059669; }
+    .status.error { border-color: #fecaca; background: #fee2e2; color: #991b1b; }
+    .status.error::before { background: #dc2626; }
+    .frame { position: relative; overflow: hidden; background: #1c1917; border: 2px solid #cbd5e1; }
+    img { display: block; width: 100%; height: auto; max-height: 68vh; min-height: 200px; object-fit: contain; }
     .ocr-box { position: absolute; left: 8%; top: 20%; width: 84%; height: 60%; border: 2px solid #4ade80; box-shadow: 0 0 0 999px #0005; pointer-events: none; }
     .unit-box { position: absolute; left: 75.2%; top: 32%; width: 10.1%; height: 36%; border: 2px dashed #facc15; pointer-events: none; }
-    .legend { display: flex; flex-wrap: wrap; gap: .75rem 1rem; padding-top: .75rem; color: #d6d3d1; font-size: .8rem; }
+    .legend { display: flex; flex-wrap: wrap; gap: .75rem 1rem; padding-top: .85rem; color: #57534e; font-size: .72rem; font-weight: 700; }
     .legend span::before { content: ""; display: inline-block; width: .75rem; height: .75rem; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid #4ade80; }
     .legend .unit::before { border: 2px dashed #facc15; }
-    details { margin-top: 1.5rem; border-top: 1px solid #57534e; padding-top: 1rem; }
-    summary { cursor: pointer; font-weight: 700; }
-    form { display: grid; gap: .75rem; max-width: 32rem; margin-top: 1rem; }
-    label { display: grid; gap: .3rem; font-size: .85rem; }
-    input, button { min-height: 2.75rem; border: 1px solid #78716c; border-radius: .25rem; padding: .6rem; font: inherit; }
-    input { background: #292524; color: #f5f5f4; }
-    select { min-height: 2.75rem; border: 1px solid #78716c; border-radius: .25rem; padding: .6rem; font: inherit; background: #292524; color: #f5f5f4; }
-    button { background: #4ade80; color: #171717; font-weight: 800; cursor: pointer; }
-    button:disabled { opacity: .6; cursor: wait; }
-    .network-row { display: flex; gap: .5rem; align-items: end; }
+    details { margin-top: 1.25rem; padding: 1rem clamp(.85rem, 2.5vw, 1.5rem); }
+    summary { cursor: pointer; color: #1c1917; font-size: .8rem; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; }
+    details > p { max-width: 48rem; margin: .75rem 0; color: #57534e; font-size: .78rem; line-height: 1.5; }
+    form { display: grid; gap: .85rem; max-width: 40rem; margin-top: 1rem; }
+    label { display: grid; gap: .35rem; color: #44403c; font-size: .7rem; font-weight: 800; }
+    input, button, select { min-height: 2.75rem; border: 2px solid #cbd5e1; border-radius: 0; padding: .6rem .7rem; font: inherit; }
+    input, select { width: 100%; background: #fbf9f5; color: #1c1917; }
+    input:focus-visible, select:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid #7e22ce; outline-offset: 2px; }
+    input[type="checkbox"] { width: 1rem; height: 1rem; min-height: 1rem; accent-color: #7e22ce; }
+    button { background: #1c1917; color: #fbf9f5; font-size: .7rem; font-weight: 900; letter-spacing: .12em; cursor: pointer; transition: background .2s, border-color .2s; }
+    button:hover:not(:disabled) { background: #581c87; border-color: #581c87; }
+    button:disabled { opacity: .55; cursor: wait; }
+    .network-row { display: flex; gap: .65rem; align-items: end; }
     .network-row label { flex: 1; }
-    .secondary-button { background: #44403c; color: #f5f5f4; }
-    .manual-toggle { display: flex; align-items: center; gap: .5rem; }
-    .manual-toggle input { min-height: auto; }
-    #network-status { min-height: 1.5rem; }
-    @media (max-width: 480px) { body { padding: .6rem; } .frame img { min-height: 200px; } }
+    .secondary-button { min-width: 5rem; background: #ede5d8; color: #1c1917; }
+    .secondary-button:hover:not(:disabled) { background: #e2d8cd; border-color: #cbd5e1; }
+    .manual-toggle { display: flex; align-items: center; gap: .55rem; }
+    .manual-toggle input { flex: 0 0 auto; }
+    [hidden] { display: none !important; }
+    #network-status { min-height: 1.25rem; margin-top: .65rem; color: #57534e; font-size: .72rem; font-weight: 700; }
+    @media (max-width: 520px) {
+      main { padding: 1rem; }
+      .page-header { gap: .75rem; }
+      .brand-mark { flex-basis: 2.5rem; height: 2.5rem; }
+      .network-row { align-items: stretch; }
+      .network-row label { min-width: 0; }
+      .secondary-button { min-width: 4.5rem; }
+      img { min-height: 180px; }
+    }
   </style>
 </head>
 <body>
   <main>
-    <h1>Y.U.T.A. CAMERA PREVIEW</h1>
-    <p>Aim the tester display inside the green box. Keep the M/G unit inside the yellow box.</p>
-    <div id="status" class="status">Connecting to camera...</div>
-    <div class="frame">
-      <img id="camera" src="/stream.mjpg" alt="Live USB camera feed">
-      <div class="ocr-box"></div>
-      <div class="unit-box"></div>
-    </div>
-    <div class="legend"><span>OCR reading area</span><span class="unit">M/G unit area</span></div>
+    <header class="page-header">
+      <div class="brand-mark" aria-hidden="true">Y.</div>
+      <div>
+        <p class="eyebrow">Y.U.T.A. Telemetry System</p>
+        <h1>Camera Preview</h1>
+        <p class="subtitle">Live view and wireless setup for your tester.</p>
+      </div>
+    </header>
+    <section class="preview-card" aria-label="Live camera preview">
+      <div class="preview-heading">
+        <span class="section-label">Camera feed</span>
+        <div id="status" class="status" role="status">Connecting...</div>
+      </div>
+      <div class="frame">
+        <img id="camera" src="/stream.mjpg" alt="Live camera feed">
+        <div class="ocr-box" aria-hidden="true"></div>
+        <div class="unit-box" aria-hidden="true"></div>
+      </div>
+      <div class="legend"><span>OCR reading area</span><span class="unit">M/G unit area</span></div>
+    </section>
     <details>
       <summary>Set up site Wi-Fi</summary>
       <p>Scan for nearby WPA/WPA2-Personal Wi-Fi, choose a network, then enter its password. Hidden networks can be entered manually. Available only while connected to YUTA-Setup.</p>
@@ -181,8 +215,14 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
     const manualSsidLabel = document.getElementById('manual-ssid-label');
     const networkStatus = document.getElementById('network-status');
     const scanButton = document.getElementById('scan-networks');
-    camera.onload = () => { status.textContent = 'LIVE'; };
-    camera.onerror = () => { status.textContent = 'Camera feed unavailable. Check that the gateway is running.'; };
+    camera.onload = () => {
+      status.classList.remove('error');
+      status.textContent = 'LIVE';
+    };
+    camera.onerror = () => {
+      status.classList.add('error');
+      status.textContent = 'Camera unavailable';
+    };
     const scanNetworks = async () => {
       scanButton.disabled = true;
       networkStatus.textContent = 'Scanning nearby Wi-Fi networks...';

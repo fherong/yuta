@@ -94,7 +94,7 @@ Each Arduino test record is committed to a local SQLite queue before cloud sync.
 
 The website is a React application built with Vite and ESLint.
 
-The fleet screen's **Open Live Camera** button opens the camera preview on the YUTA-Setup hotspot at `http://10.42.0.1:8080/`. For a different Pi address, set `VITE_CAMERA_URL` when building the website.
+The fleet screen's **Open Live Camera** button offers the YUTA-Setup hotspot address (`http://10.42.0.1:8080/`) or a Pi address on the current local Wi-Fi. The custom address is saved in that browser. The phone or laptop must be on the same local network as the Pi; the cloud website cannot relay the camera stream.
 
 Currently, two official plugins are available:
 

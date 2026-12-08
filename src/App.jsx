@@ -106,6 +106,9 @@ export default function App() {
 
   // Modals & User Management
   const [showAddMotorModal, setShowAddMotorModal] = useState(false);
+  const [showCameraAccess, setShowCameraAccess] = useState(false);
+  const [cameraAddress, setCameraAddress] = useState('');
+  const [cameraAddressError, setCameraAddressError] = useState('');
   const [newMotorName, setNewMotorName] = useState('');
   const [newMotorLocation, setNewMotorLocation] = useState('');
   const [newMotorVoltage, setNewMotorVoltage] = useState(380);
@@ -387,6 +390,53 @@ export default function App() {
     }
   };
 
+  const handleOpenCameraAccess = () => {
+    setCameraAddress(window.localStorage.getItem('yuta-camera-url') || '');
+    setCameraAddressError('');
+    setShowCameraAccess(true);
+  };
+
+  const openCameraUrl = (value) => {
+    let url;
+    try {
+      url = new URL(value);
+    } catch {
+      setCameraAddressError('Enter a complete camera address, such as http://192.168.1.50:8080/.');
+      return;
+    }
+
+    if (!['http:', 'https:'].includes(url.protocol)) {
+      setCameraAddressError('Camera address must start with http:// or https://.');
+      return;
+    }
+
+    window.open(url.toString(), '_blank', 'noopener,noreferrer');
+    setShowCameraAccess(false);
+  };
+
+  const handleOpenCustomCamera = (event) => {
+    event.preventDefault();
+    let url;
+    try {
+      url = new URL(cameraAddress);
+    } catch {
+      setCameraAddressError('Enter a complete camera address, such as http://192.168.1.50:8080/.');
+      return;
+    }
+
+    if (!['http:', 'https:'].includes(url.protocol)) {
+      setCameraAddressError('Camera address must start with http:// or https://.');
+      return;
+    }
+    try {
+      window.localStorage.setItem('yuta-camera-url', url.toString());
+    } catch {
+      setCameraAddressError('Could not save the camera address in this browser.');
+      return;
+    }
+    openCameraUrl(url.toString());
+  };
+
   return (
     <div className="flex flex-col md:flex-row min-h-screen bg-[#fbf9f5] text-[#1c1917] selection:bg-purple-700 selection:text-white font-mono">
       
@@ -495,14 +545,13 @@ export default function App() {
                   <p className="text-xs text-[#44403c] font-bold mt-1">Select a station to open real-time 6-line insulation diagnostics</p>
                 </div>
                 <div className="flex flex-wrap gap-3">
-                  <a
-                    href={CAMERA_PREVIEW_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <button
+                    type="button"
+                    onClick={handleOpenCameraAccess}
                     className="px-4 py-2 border-2 border-purple-700 text-purple-900 hover:bg-purple-50 text-xs font-bold tracking-widest uppercase transition flex items-center gap-2 shadow-sm"
                   >
                     <Camera className="w-4 h-4" /> OPEN LIVE CAMERA
-                  </a>
+                  </button>
                   {isAdmin && (
                     <button
                       onClick={() => setShowAddMotorModal(true)}
@@ -514,7 +563,7 @@ export default function App() {
                 </div>
               </div>
               <p className="-mt-5 text-[10px] font-bold text-[#57534e]">
-                Connect to the YUTA-Setup Wi-Fi to view the camera preview.
+                Open the camera over YUTA-Setup or enter its address on the same local Wi-Fi.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -1045,6 +1094,76 @@ export default function App() {
           })}
         </div>
       </nav>
+
+      {showCameraAccess && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-5 backdrop-blur-sm">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="camera-access-title"
+            className="w-full max-w-lg border-2 border-[#cbd5e1] bg-[#fbf9f5] p-6 shadow-2xl sm:p-8"
+          >
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div>
+                <span className="text-[10px] font-bold tracking-[0.2em] text-[#57534e]">LOCAL CAMERA ACCESS</span>
+                <h3 id="camera-access-title" className="mt-1 text-xl font-black uppercase">Open Live Camera</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCameraAccess(false)}
+                aria-label="Close camera access"
+                className="px-2 py-1 text-sm font-bold text-[#57534e] hover:text-[#1c1917]"
+              >
+                X
+              </button>
+            </div>
+            <p className="mb-5 text-xs leading-relaxed text-[#57534e]">
+              The camera is hosted on the Pi and can only be opened from a device on the same local Wi-Fi.
+            </p>
+            <button
+              type="button"
+              onClick={() => openCameraUrl(CAMERA_PREVIEW_URL)}
+              className="w-full border-2 border-purple-700 bg-purple-50 px-4 py-3 text-xs font-black tracking-widest text-purple-900 hover:bg-purple-100"
+            >
+              OPEN VIA YUTA-SETUP
+              <span className="mt-1 block text-[10px] font-bold tracking-normal text-[#57534e]">
+                Use while your phone or laptop is connected to YUTA-Setup
+              </span>
+            </button>
+            <form onSubmit={handleOpenCustomCamera} className="mt-5 space-y-3 border-t-2 border-[#e2d8cd] pt-5">
+              <label htmlFor="camera-address" className="block text-xs font-black uppercase tracking-wider">
+                Pi address on site Wi-Fi or mobile hotspot
+              </label>
+              <input
+                id="camera-address"
+                type="url"
+                required
+                value={cameraAddress}
+                onChange={(event) => {
+                  setCameraAddress(event.target.value);
+                  setCameraAddressError('');
+                }}
+                placeholder="http://192.168.1.50:8080/"
+                className="w-full border-2 border-[#cbd5e1] bg-white px-3 py-3 text-sm focus:border-purple-700 focus:outline-none"
+              />
+              <p className="text-[11px] leading-relaxed text-[#57534e]">
+                Find the Pi address in your router's connected-device list. This address is saved on this device.
+              </p>
+              {cameraAddressError && (
+                <p role="alert" className="border border-rose-300 bg-rose-100 p-2 text-xs font-bold text-rose-900">
+                  {cameraAddressError}
+                </p>
+              )}
+              <button
+                type="submit"
+                className="w-full border-2 border-[#1c1917] bg-[#1c1917] px-4 py-3 text-xs font-black tracking-widest text-[#fbf9f5] hover:bg-purple-900"
+              >
+                OPEN CAMERA ON THIS NETWORK
+              </button>
+            </form>
+          </section>
+        </div>
+      )}
 
       {/* Admin Add Motor Modal */}
       {showAddMotorModal && (
