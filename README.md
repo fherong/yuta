@@ -78,22 +78,15 @@ Set `SERIAL_PORT` to the Arduino device (for example `/dev/ttyUSB0`) and `BAUD_R
 
 ### Automatic startup in a monitorless box
 
-Use the OCR service so the camera preview and OCR gateway start automatically after power-up. The separate `yuta-gateway.service` remains configured for manual keypad mode; run only one gateway at a time because both use the same Arduino serial port.
+Install and enable the OCR service so the camera preview and gateway start automatically whenever the Pi boots. From the repository directory on the Pi, run:
 
 ```bash
-sudo cp deploy/yuta-ocr-gateway.service /etc/systemd/system/yuta-ocr-gateway.service
-sudo nano /etc/systemd/system/yuta-ocr-gateway.service
+sudo bash deploy/install-yuta-ocr-service.sh YOUR_PI_USERNAME
 ```
 
-Replace `YOUR_PI_USERNAME` with the Pi login name. The example expects the repository at `/home/<username>/yuta` and the virtual environment at `/home/<username>/yuta/.venv`; update `WorkingDirectory` and `ExecStart` if yours differ. Set `SERIAL_PORT` and `CAMERA_BACKEND` as needed. Add the Pi user to the `dialout` and `video` groups if needed:
+Replace `YOUR_PI_USERNAME` with the Pi login name. The installer uses the repository's actual location and enables the service to start now and on every boot. It expects the Python environment at `.venv` as set up above. The default serial port is `/dev/ttyACM0` and the default camera backend is `picamera2`; pass optional values if needed, for example `sudo bash deploy/install-yuta-ocr-service.sh YOUR_PI_USERNAME /dev/ttyUSB0 usb`.
 
-```bash
-sudo usermod -aG dialout,video YOUR_PI_USERNAME
-sudo systemctl daemon-reload
-sudo systemctl enable --now yuta-ocr-gateway.service
-```
-
-Check the service and logs with `systemctl status yuta-ocr-gateway.service` and `journalctl -u yuta-ocr-gateway.service -f`. The optional `/etc/yuta-gateway.env` file can hold `FIREBASE_AUTH_TOKEN=...`; keep it off the repository and restrict access to it.
+Check the service and logs with `systemctl status yuta-ocr-gateway.service` and `journalctl -u yuta-ocr-gateway.service -f`. The optional `/etc/yuta-gateway.env` file can hold `FIREBASE_AUTH_TOKEN=...`; keep it off the repository and restrict access to it. The separate `yuta-gateway.service` remains configured for manual keypad mode; run only one gateway at a time because both use the same Arduino serial port.
 
 Each Arduino test record is committed to a local SQLite queue before cloud sync. The default database is `~/.local/share/yuta-gateway/telemetry.sqlite3` on the Pi's local storage (normally its SD card); set `YUTA_QUEUE_DB_PATH` to use another path. The gateway retries pending records every five seconds and after restart, and removes a queued record only after both `/live` and `/history` accept it. Employee and motor lists and PIN verification still require Firebase, so the Pi must be online before login and motor selection.
 
