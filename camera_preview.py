@@ -48,7 +48,43 @@ def configure_site_wifi(client_address, ssid, password):
             "Could not connect to that network. Check its name and password; "
             "the YUTA-Setup hotspot should remain available."
         )
-    return "Network saved. The Pi will now try to join it; reconnect your phone to that Wi-Fi."
+    return (
+        "Network saved. The Pi will switch off YUTA-Setup and join this Wi-Fi; "
+        "this page will disconnect. Reconnect your phone to the selected network."
+    )
+
+
+def scan_site_wifi(client_address):
+    try:
+        client_ip = ipaddress.ip_address(client_address)
+    except ValueError as error:
+        raise ValueError("Invalid client address") from error
+    if client_ip not in SETUP_NETWORK:
+        raise PermissionError("Wi-Fi scanning is only available from the YUTA-Setup hotspot")
+
+    try:
+        result = subprocess.run(
+            ["sudo", "-n", WIFI_CONFIGURATOR],
+            input=json.dumps({"action": "scan"}),
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError("Wi-Fi scan timed out; enter the network name manually") from error
+    except FileNotFoundError as error:
+        raise RuntimeError("Wi-Fi setup helper is not installed on this Pi") from error
+
+    if result.returncode != 0:
+        raise RuntimeError("Unable to scan nearby Wi-Fi networks; enter the network name manually")
+    try:
+        networks = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise RuntimeError("Wi-Fi scan returned invalid data; enter the network name manually") from error
+    if not isinstance(networks, list):
+        raise RuntimeError("Wi-Fi scan returned invalid data; enter the network name manually")
+    return networks
 
 
 def activate_site_wifi():
@@ -97,7 +133,14 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
     label { display: grid; gap: .3rem; font-size: .85rem; }
     input, button { min-height: 2.75rem; border: 1px solid #78716c; border-radius: .25rem; padding: .6rem; font: inherit; }
     input { background: #292524; color: #f5f5f4; }
+    select { min-height: 2.75rem; border: 1px solid #78716c; border-radius: .25rem; padding: .6rem; font: inherit; background: #292524; color: #f5f5f4; }
     button { background: #4ade80; color: #171717; font-weight: 800; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: wait; }
+    .network-row { display: flex; gap: .5rem; align-items: end; }
+    .network-row label { flex: 1; }
+    .secondary-button { background: #44403c; color: #f5f5f4; }
+    .manual-toggle { display: flex; align-items: center; gap: .5rem; }
+    .manual-toggle input { min-height: auto; }
     #network-status { min-height: 1.5rem; }
     @media (max-width: 480px) { body { padding: .6rem; } .frame img { min-height: 200px; } }
   </style>
@@ -115,11 +158,16 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
     <div class="legend"><span>OCR reading area</span><span class="unit">M/G unit area</span></div>
     <details>
       <summary>Set up site Wi-Fi</summary>
-      <p>Available only while connected to the YUTA-Setup hotspot. The Pi saves the network and attempts to join it.</p>
+      <p>Scan for nearby WPA/WPA2-Personal Wi-Fi, choose a network, then enter its password. Hidden networks can be entered manually. Available only while connected to YUTA-Setup.</p>
       <form id="wifi-form">
-        <label>Wi-Fi network name (SSID)<input name="ssid" autocomplete="off" maxlength="32" required></label>
+        <div class="network-row">
+          <label>Available networks<select id="network-select" required><option value="">Scan for networks</option></select></label>
+          <button type="button" class="secondary-button" id="scan-networks">SCAN</button>
+        </div>
+        <label class="manual-toggle"><input id="manual-network" type="checkbox"> My network is hidden or not listed</label>
+        <label id="manual-ssid-label" hidden>Wi-Fi network name (SSID)<input id="manual-ssid" autocomplete="off" maxlength="32"></label>
         <label>Wi-Fi password<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="63" required></label>
-        <button type="submit">SAVE AND CONNECT</button>
+        <button type="submit">CONNECT TO NETWORK</button>
       </form>
       <div id="network-status" role="status"></div>
     </details>
@@ -127,30 +175,69 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
   <script>
     const camera = document.getElementById('camera');
     const status = document.getElementById('status');
+    const networkSelect = document.getElementById('network-select');
+    const manualNetwork = document.getElementById('manual-network');
+    const manualSsid = document.getElementById('manual-ssid');
+    const manualSsidLabel = document.getElementById('manual-ssid-label');
+    const networkStatus = document.getElementById('network-status');
+    const scanButton = document.getElementById('scan-networks');
     camera.onload = () => { status.textContent = 'LIVE'; };
     camera.onerror = () => { status.textContent = 'Camera feed unavailable. Check that the gateway is running.'; };
+    const scanNetworks = async () => {
+      scanButton.disabled = true;
+      networkStatus.textContent = 'Scanning nearby Wi-Fi networks...';
+      try {
+        const response = await fetch('/api/wifi');
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Unable to scan Wi-Fi networks.');
+        networkSelect.replaceChildren(new Option('Choose a network', ''));
+        for (const network of result.networks) {
+          const security = network.security ? ' - ' + network.security : '';
+          networkSelect.add(new Option(
+            network.ssid + ' - ' + network.signal + '%' + security,
+            network.ssid
+          ));
+        }
+        networkStatus.textContent = result.networks.length
+          ? 'Choose your network from the list.'
+          : 'No networks found. Try scanning again or enter a hidden network manually.';
+      } catch (error) {
+        networkStatus.textContent = error.message || 'Unable to scan Wi-Fi networks.';
+      } finally {
+        scanButton.disabled = false;
+      }
+    };
+    scanButton.addEventListener('click', scanNetworks);
+    document.querySelector('details').addEventListener('toggle', (event) => {
+      if (event.currentTarget.open && networkSelect.options.length === 1) scanNetworks();
+    });
+    manualNetwork.addEventListener('change', () => {
+      manualSsidLabel.hidden = !manualNetwork.checked;
+      manualSsid.required = manualNetwork.checked;
+      networkSelect.required = !manualNetwork.checked;
+      networkSelect.disabled = manualNetwork.checked;
+    });
     document.getElementById('wifi-form').addEventListener('submit', async (event) => {
       event.preventDefault();
       const form = event.currentTarget;
-      const message = document.getElementById('network-status');
-      const button = form.querySelector('button');
+      const button = form.querySelector('button[type="submit"]');
       button.disabled = true;
-      message.textContent = 'Saving network...';
+      networkStatus.textContent = 'Connecting to the selected network...';
       try {
         const response = await fetch('/api/wifi', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            ssid: form.elements.ssid.value,
+            ssid: manualNetwork.checked ? manualSsid.value : networkSelect.value,
             password: form.elements.password.value
           })
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Unable to configure Wi-Fi.');
         form.reset();
-        message.textContent = result.message;
+        networkStatus.textContent = result.message;
       } catch (error) {
-        message.textContent = error.message || 'Unable to configure Wi-Fi.';
+        networkStatus.textContent = error.message || 'Unable to configure Wi-Fi.';
       } finally {
         button.disabled = false;
       }
@@ -196,6 +283,17 @@ class CameraPreviewServer:
                     self.send_header("Cache-Control", "no-store")
                     self.end_headers()
                     self.wfile.write(CAMERA_PREVIEW_PAGE)
+                    return
+
+                if self.path == "/api/wifi":
+                    try:
+                        networks = scan_site_wifi(self.client_address[0])
+                    except PermissionError as error:
+                        self._send_json(403, {"error": str(error)})
+                    except (ValueError, RuntimeError) as error:
+                        self._send_json(502, {"error": str(error)})
+                    else:
+                        self._send_json(200, {"networks": networks})
                     return
 
                 if self.path != "/stream.mjpg":

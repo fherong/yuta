@@ -18,6 +18,68 @@ def run_nmcli(arguments):
     )
 
 
+def get_wifi_interface():
+    try:
+        with open(WIFI_INTERFACE_FILE, encoding="utf-8") as interface_file:
+            return interface_file.read().strip()
+    except FileNotFoundError:
+        return "wlan0"
+
+
+def split_nmcli_fields(line):
+    fields = []
+    field = []
+    escaped = False
+    for character in line:
+        if escaped:
+            field.append(character)
+            escaped = False
+        elif character == "\\":
+            escaped = True
+        elif character == ":":
+            fields.append("".join(field))
+            field = []
+        else:
+            field.append(character)
+    if escaped:
+        field.append("\\")
+    fields.append("".join(field))
+    return fields
+
+
+def scan_wifi_networks(wifi_interface):
+    result = run_nmcli([
+        "-t",
+        "--escape",
+        "yes",
+        "-f",
+        "SSID,SIGNAL,SECURITY",
+        "device",
+        "wifi",
+        "list",
+        "--rescan",
+        "yes",
+        "ifname",
+        wifi_interface,
+    ])
+    networks = {}
+    for line in result.stdout.splitlines():
+        fields = split_nmcli_fields(line)
+        if len(fields) != 3 or not fields[0] or fields[0] == "YUTA-Setup":
+            continue
+        ssid, raw_signal, security = fields
+        try:
+            signal = int(raw_signal)
+        except ValueError:
+            continue
+        if not 0 <= signal <= 100 or len(ssid.encode("utf-8")) > 32:
+            continue
+        network = {"ssid": ssid, "signal": signal, "security": security or "Open"}
+        if ssid not in networks or signal > networks[ssid]["signal"]:
+            networks[ssid] = network
+    return sorted(networks.values(), key=lambda network: (-network["signal"], network["ssid"].casefold()))
+
+
 def main():
     if len(sys.argv) != 1:
         raise ValueError("This helper does not accept command-line arguments")
@@ -33,6 +95,10 @@ def main():
     if "YUTA-Setup" not in active.stdout.splitlines():
         raise PermissionError("Wi-Fi changes are only allowed from the YUTA-Setup hotspot")
 
+    wifi_interface = get_wifi_interface()
+    if action == "scan":
+        print(json.dumps(scan_wifi_networks(wifi_interface)))
+        return
     if action == "activate":
         run_nmcli(["connection", "up", "YUTA-Site"])
         print("YUTA site Wi-Fi activated.")
@@ -48,12 +114,6 @@ def main():
         raise ValueError("Invalid Wi-Fi network name")
     if not isinstance(password, str) or not 8 <= len(password.encode("utf-8")) <= 63:
         raise ValueError("Invalid Wi-Fi password")
-
-    try:
-        with open(WIFI_INTERFACE_FILE, encoding="utf-8") as interface_file:
-            wifi_interface = interface_file.read().strip()
-    except FileNotFoundError:
-        wifi_interface = "wlan0"
 
     profile = ["connection", "show", "YUTA-Site"]
     exists = subprocess.run(

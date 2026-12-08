@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from urllib.request import Request, urlopen
 from unittest.mock import Mock, patch
 
-from camera_preview import CameraPreviewServer, configure_site_wifi
+from camera_preview import CameraPreviewServer, configure_site_wifi, scan_site_wifi
 from gateway import (
     OCR_FIELDS,
     _save_record,
@@ -97,6 +97,8 @@ class OCRReadingTests(unittest.TestCase):
             self.assertIn("ocr-box", page)
             self.assertIn("unit-box", page)
             self.assertIn("Set up site Wi-Fi", page)
+            self.assertIn('id="network-select"', page)
+            self.assertIn('id="scan-networks"', page)
 
             with urlopen(f"{base_url}/stream.mjpg", timeout=2) as response:
                 self.assertIn("multipart/x-mixed-replace", response.headers["Content-Type"])
@@ -146,7 +148,8 @@ class OCRReadingTests(unittest.TestCase):
                 "password123",
             )
 
-        self.assertIn("will now try to join", message)
+        self.assertIn("switch off YUTA-Setup", message)
+        self.assertIn("this page will disconnect", message)
         self.assertEqual(
             run.call_args.args[0],
             ["sudo", "-n", "/usr/local/sbin/yuta-configure-wifi"],
@@ -160,6 +163,32 @@ class OCRReadingTests(unittest.TestCase):
             },
         )
         self.assertEqual(run.call_args.kwargs["timeout"], 30)
+
+    def test_wifi_scan_is_restricted_to_setup_hotspot_clients(self):
+        with patch("camera_preview.subprocess.run") as run:
+            with self.assertRaisesRegex(PermissionError, "YUTA-Setup"):
+                scan_site_wifi("192.168.1.25")
+        run.assert_not_called()
+
+    def test_wifi_scan_uses_the_privileged_fixed_helper(self):
+        networks = [
+            {"ssid": "Plant-WiFi", "signal": 82, "security": "WPA2"},
+        ]
+        with patch(
+            "camera_preview.subprocess.run",
+            return_value=SimpleNamespace(returncode=0, stdout=json.dumps(networks)),
+        ) as run:
+            result = scan_site_wifi("10.42.0.25")
+
+        self.assertEqual(result, networks)
+        self.assertEqual(
+            run.call_args.args[0],
+            ["sudo", "-n", "/usr/local/sbin/yuta-configure-wifi"],
+        )
+        self.assertEqual(
+            json.loads(run.call_args.kwargs["input"]),
+            {"action": "scan"},
+        )
 
     def test_parses_a_single_ut501a_reading(self):
         self.assertEqual(parse_ut501a_reading(" 1,25 GΩ "), 1.25)
