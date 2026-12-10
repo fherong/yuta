@@ -33,6 +33,7 @@ OCR_FIELDS = (
     "raw_cg",
 )
 OCR_REGION_RIGHT_PADDING = 0.20
+DEFAULT_OCR_UNIT = "G"
 OCR_NUMBER_PATTERN = re.compile(r"(?<![\d.])(?:\d+(?:\.\d*)?|\.\d+)(?![\d.])")
 OCR_UNIT_PATTERN = re.compile(r"[MG]", re.IGNORECASE)
 OCR_STATUS_PATTERN = re.compile(r"(OL|0L|OVERLOAD|ERR|ERROR)(?:[MG])?")
@@ -127,13 +128,14 @@ def parse_ut501a_reading(text):
     if len(matches) != 1:
         raise ValueError("OCR did not identify exactly one resistance value")
     units = OCR_UNIT_PATTERN.findall(text)
-    if len(units) != 1:
-        raise ValueError("OCR did not identify an MΩ or GΩ unit")
+    if len(units) > 1:
+        raise ValueError("OCR identified multiple resistance units")
 
     value = float(matches[0])
     if not math.isfinite(value) or value < 0:
         raise ValueError("OCR resistance must be a finite non-negative number")
-    return value / 1000 if units[0].upper() == "M" else value
+    unit = units[0].upper() if units else DEFAULT_OCR_UNIT
+    return value / 1000 if unit == "M" else value
 
 
 def _read_primary_display_reading(ocr_data):

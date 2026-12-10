@@ -56,7 +56,7 @@ If the Wi-Fi interface is not named `wlan0`, pass its name as the second install
 
 The sketch requests one camera capture for each of the six winding positions. Each capture lasts up to 60 seconds; three matching readings within the latest eight readable samples confirm a value. Occasional unreadable frames no longer discard good samples. The LCD shows the captured GΩ value for review before the final safety check and save. If no stable value is found, the operator can retry that position or cancel the test. Common non-numeric meter indicators such as `OL` and `ERR` are reported as statuses and are never saved as numeric measurements.
 
-The OCR reads the numeric display together with its MΩ/GΩ unit anywhere in the camera frame. When other digits are visible, it prioritizes the largest detected number and its nearby unit, ignoring smaller secondary readouts. MΩ readings are normalized to GΩ before saving, so the website and maintenance threshold receive consistent values. If the unit is not recognized, that sample is rejected rather than being interpreted at the wrong scale.
+The OCR reads the numeric display together with its MΩ/GΩ unit anywhere in the camera frame. When the unit is missing from the OCR text, the UT501A's default GΩ unit is used. An explicitly recognized MΩ unit is normalized to GΩ before saving. When other digits are visible, OCR prioritizes the largest detected number and its nearby unit, ignoring smaller secondary readouts.
 
 OCR values are normalized into `raw_ab_GOhm` through `raw_cg_GOhm`. Corresponding `raw_ab` through `raw_cg` values are stored in MΩ so the website can apply its existing `<5 MΩ` maintenance rule. The website displays the normalized GΩ values. OCR does not invent temperature, status, or safety values.
 

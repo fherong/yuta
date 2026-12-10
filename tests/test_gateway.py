@@ -330,11 +330,10 @@ class OCRReadingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exactly one"):
             parse_ut501a_reading("1.2 500 G")
 
-    def test_normalizes_milliohms_to_gigaohms_and_rejects_missing_units(self):
+    def test_normalizes_milliohms_and_defaults_unitless_values_to_gigaohms(self):
         self.assertEqual(parse_ut501a_reading("110 MΩ"), 0.11)
         self.assertEqual(parse_ut501a_reading("0.11 GΩ"), 0.11)
-        with self.assertRaisesRegex(ValueError, "MΩ or GΩ"):
-            parse_ut501a_reading("110")
+        self.assertEqual(parse_ut501a_reading("5.50"), 5.5)
 
     def test_identifies_non_numeric_meter_statuses(self):
         with self.assertRaisesRegex(MeterReadingStatusError, "over-range") as error:
