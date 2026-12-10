@@ -1,3 +1,4 @@
+import csv
 import json
 import math
 import os
@@ -132,6 +133,82 @@ def parse_ut501a_reading(text):
     return value / 1000 if units[0].upper() == "M" else value
 
 
+def _read_primary_display_reading(ocr_data):
+    if not isinstance(ocr_data, str):
+        return None
+
+    numeric_words = []
+    unit_words = []
+    for row in csv.DictReader(ocr_data.splitlines(), delimiter="\t"):
+        text = row.get("text", "").strip()
+        if not text:
+            continue
+        try:
+            bounds = {
+                "left": int(row["left"]),
+                "top": int(row["top"]),
+                "width": int(row["width"]),
+                "height": int(row["height"]),
+            }
+        except (KeyError, ValueError):
+            continue
+
+        for word in text.split():
+            numbers = OCR_NUMBER_PATTERN.findall(word.replace(",", "."))
+            units = OCR_UNIT_PATTERN.findall(word)
+            if len(numbers) == 1:
+                numeric_words.append(
+                    {
+                        **bounds,
+                        "number": numbers[0],
+                        "line": row.get("line_num"),
+                    }
+                )
+            if len(units) == 1:
+                unit_words.append(
+                    {
+                        **bounds,
+                        "unit": units[0],
+                        "line": row.get("line_num"),
+                    }
+                )
+
+    if not numeric_words or not unit_words:
+        return None
+
+    number = max(
+        numeric_words,
+        key=lambda word: (word["height"], word["width"]),
+    )
+
+    def distance(unit):
+        horizontal_gap = max(
+            0,
+            unit["left"] - (number["left"] + number["width"]),
+            number["left"] - (unit["left"] + unit["width"]),
+        )
+        vertical_gap = max(
+            0,
+            unit["top"] - (number["top"] + number["height"]),
+            number["top"] - (unit["top"] + unit["height"]),
+        )
+        return math.hypot(horizontal_gap, vertical_gap)
+
+    same_line_units = [
+        unit for unit in unit_words if unit["line"] == number["line"]
+    ]
+    unit = min(same_line_units or unit_words, key=distance)
+    if not same_line_units and distance(unit) > max(50, number["height"] * 3):
+        return None
+
+    candidate = f"{number['number']} {unit['unit']}"
+    try:
+        parse_ut501a_reading(candidate)
+    except ValueError:
+        return None
+    return candidate
+
+
 def read_ut501a_frame(frame, pytesseract_module):
     if frame is None or not hasattr(frame, "shape") or len(frame.shape) < 2:
         raise ValueError("Camera returned an invalid frame")
@@ -153,6 +230,17 @@ def read_ut501a_frame(frame, pytesseract_module):
     sharpened = image.filter(
         ImageFilter.UnsharpMask(radius=1.5, percent=150, threshold=3)
     )
+    ocr_data = pytesseract_module.image_to_data(
+        sharpened,
+        config=(
+            "--psm 11 "
+            "-c tessedit_char_whitelist=0123456789.,MGOLER"
+        ),
+    )
+    display_reading = _read_primary_display_reading(ocr_data)
+    if display_reading:
+        return display_reading
+
     variants = (
         sharpened,
         sharpened.point(lambda pixel: 255 if pixel > 120 else 0),
@@ -170,18 +258,20 @@ def read_ut501a_frame(frame, pytesseract_module):
                     "-c tessedit_char_whitelist=0123456789.,MGOLER"
                 ),
             )
-            for line in text.splitlines():
-                line = line.strip()
-                if not line:
-                    continue
+            lines = [line.strip() for line in text.splitlines() if line.strip()]
+            candidates = lines + [
+                f"{lines[index]} {lines[index + 1]}"
+                for index in range(len(lines) - 1)
+            ]
+            for candidate in candidates:
                 try:
-                    value_gohm = parse_ut501a_reading(line)
+                    value_gohm = parse_ut501a_reading(candidate)
                 except MeterReadingStatusError as error:
                     statuses.append(error.status)
                 except ValueError:
                     continue
                 else:
-                    readings.append((value_gohm, line))
+                    readings.append((value_gohm, candidate))
 
     if statuses:
         status = max(set(statuses), key=statuses.count)

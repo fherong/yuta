@@ -317,6 +317,80 @@ class OCRReadingTests(unittest.TestCase):
             pytesseract.image_to_string.call_args_list[0].kwargs["config"],
         )
 
+    def test_reads_a_value_and_unit_on_adjacent_ocr_lines(self):
+        class Frame:
+            shape = (100, 120)
+
+        class Image:
+            width = 100
+            height = 60
+
+            def convert(self, _mode):
+                return self
+
+            def resize(self, size, _resample):
+                self.width, self.height = size
+                return self
+
+            def filter(self, _filter):
+                return self
+
+            def point(self, _transform):
+                return self
+
+        pytesseract = Mock()
+        pytesseract.image_to_string.return_value = "1.25\nG"
+
+        with patch("PIL.Image.fromarray", return_value=Image()), patch(
+            "PIL.ImageOps.autocontrast",
+            side_effect=lambda value: value,
+        ):
+            text = read_ut501a_frame(Frame(), pytesseract)
+
+        self.assertEqual(parse_ut501a_reading(text), 1.25)
+
+    def test_selects_largest_reading_when_meter_has_a_secondary_number(self):
+        class Frame:
+            shape = (100, 120)
+
+        class Image:
+            width = 100
+            height = 60
+
+            def convert(self, _mode):
+                return self
+
+            def resize(self, size, _resample):
+                self.width, self.height = size
+                return self
+
+            def filter(self, _filter):
+                return self
+
+            def point(self, _transform):
+                return self
+
+        ocr_data = (
+            "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\t"
+            "left\ttop\twidth\theight\tconf\ttext\n"
+            "5\t1\t1\t1\t1\t1\t100\t40\t220\t140\t95\t5.50\n"
+            "5\t1\t1\t1\t1\t2\t330\t70\t45\t30\t90\tGΩ\n"
+            "5\t1\t1\t1\t2\t1\t500\t170\t70\t45\t92\t528\n"
+        )
+        pytesseract = Mock()
+        pytesseract.image_to_string.return_value = "528 G"
+        pytesseract.image_to_data.return_value = ocr_data
+
+        with patch("PIL.Image.fromarray", return_value=Image()), patch(
+            "PIL.ImageOps.autocontrast",
+            side_effect=lambda value: value,
+        ):
+            text = read_ut501a_frame(Frame(), pytesseract)
+
+        self.assertEqual(text, "5.50 G")
+        self.assertEqual(parse_ut501a_reading(text), 5.5)
+        pytesseract.image_to_string.assert_not_called()
+
     def test_retries_thresholded_images_when_grayscale_ocr_is_unclear(self):
         class Frame:
             shape = (100, 120)
