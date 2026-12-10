@@ -509,8 +509,6 @@ def capture_last_stable_reading(
                     f"Captured: {latest_stable:g} GΩ",
                     latest_stable,
                 )
-            else:
-                latest_stable = None
 
     publish_status("capturing", "Looking for a stable reading")
     try:
