@@ -299,8 +299,12 @@ int selectMotor() {
 
   if (motorCount == 0) return -1;
 
+  int displayedMotor = -1;
   while (true) {
-    displayMotorList();
+    if (displayedMotor != selectedMotor) {
+      displayMotorList();
+      displayedMotor = selectedMotor;
+    }
 
     char key = keypad.getKey();
 
@@ -327,6 +331,7 @@ int selectMotor() {
       requestMotorList();
 
       if (motorCount == 0) return -1;
+      displayedMotor = -1;
     }
     else if (key == 'C') {
       return -1;
@@ -490,8 +495,13 @@ void displayEmployeeList() {
 }
 
 int selectEmployee() {
+  int displayedEmployee = -1;
   while (employeeCount > 0) {
-    displayEmployeeList();
+    if (displayedEmployee != selectedEmployee) {
+      displayEmployeeList();
+      displayedEmployee = selectedEmployee;
+    }
+
     char key = keypad.getKey();
     if (!key) continue;
 
