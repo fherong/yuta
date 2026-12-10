@@ -1026,6 +1026,59 @@ void sendTestRecord(
 // CAMERA OCR MEASUREMENTS
 // =====================================================
 
+enum OcrResponseType {
+  OCR_RESPONSE_IGNORED,
+  OCR_RESPONSE_VALUE,
+  OCR_RESPONSE_OVER_RANGE,
+  OCR_RESPONSE_METER_ERROR,
+  OCR_RESPONSE_ERROR
+};
+
+OcrResponseType parseOcrResponse(
+  char* line,
+  int expectedIndex,
+  float &value
+) {
+  if (strncmp(line, "OCR_RESULT|", 11) == 0) {
+    char* indexText = line + 11;
+    char* valueText = strchr(indexText, '|');
+    if (!valueText) return OCR_RESPONSE_IGNORED;
+    *valueText++ = '\0';
+
+    if (strlen(indexText) != 1 || indexText[0] != ('0' + expectedIndex)) {
+      return OCR_RESPONSE_IGNORED;
+    }
+
+    char* end = nullptr;
+    float parsedValue = strtof(valueText, &end);
+    if (end == valueText || *end != '\0' || !isfinite(parsedValue) || parsedValue < 0) {
+      return OCR_RESPONSE_ERROR;
+    }
+
+    value = parsedValue;
+    return OCR_RESPONSE_VALUE;
+  }
+
+  if (strncmp(line, "OCR_ERROR|", 10) != 0) {
+    return OCR_RESPONSE_IGNORED;
+  }
+
+  char* indexText = line + 10;
+  char* errorCode = strchr(indexText, '|');
+  if (errorCode) *errorCode++ = '\0';
+  if (strlen(indexText) != 1 || indexText[0] != ('0' + expectedIndex)) {
+    return OCR_RESPONSE_IGNORED;
+  }
+
+  if (errorCode && strcmp(errorCode, "OVER_RANGE") == 0) {
+    return OCR_RESPONSE_OVER_RANGE;
+  }
+  if (errorCode && strcmp(errorCode, "METER_ERROR") == 0) {
+    return OCR_RESPONSE_METER_ERROR;
+  }
+  return OCR_RESPONSE_ERROR;
+}
+
 bool captureOcrMeasurement(int measurementIndex) {
   while (true) {
     showMessage(
@@ -1059,82 +1112,51 @@ bool captureOcrMeasurement(int measurementIndex) {
     unsigned long startTime = millis();
     char buffer[96];
     int bufferIndex = 0;
+    bool discardingLine = false;
     bool retryCapture = false;
-    bool meterOverRange = false;
-    bool meterError = false;
+    bool responseReceived = false;
+    OcrResponseType captureResponse = OCR_RESPONSE_IGNORED;
 
     while (millis() - startTime < 75000) {
       while (Serial.available()) {
         char c = Serial.read();
 
         if (c == '\n' || c == '\r') {
+          if (discardingLine) {
+            discardingLine = false;
+            bufferIndex = 0;
+            continue;
+          }
           if (bufferIndex == 0) continue;
 
           buffer[bufferIndex] = '\0';
           bufferIndex = 0;
-
-          if (strncmp(buffer, "OCR_RESULT|", 11) == 0) {
-            char* indexText = buffer + 11;
-            char* valueText = strchr(indexText, '|');
-            if (!valueText) continue;
-            *valueText = '\0';
-            valueText++;
-
-            if (strlen(indexText) != 1 || indexText[0] != ('0' + measurementIndex)) {
-              continue;
-            }
-
-            bool validNumber = true;
-            bool hasDigit = false;
-            bool hasDecimal = false;
-            for (char* character = valueText; *character; character++) {
-              if (*character >= '0' && *character <= '9') {
-                hasDigit = true;
-              }
-              else if (*character == '.' && !hasDecimal) {
-                hasDecimal = true;
-              }
-              else {
-                validNumber = false;
-              }
-            }
-
-            float value = atof(valueText);
-            if (!validNumber || !hasDigit || !isfinite(value) || value < 0) {
-              retryCapture = true;
-              break;
-            }
-
-            irValues[measurementIndex] = value;
-            return true;
+          captureResponse = parseOcrResponse(
+            buffer,
+            measurementIndex,
+            irValues[measurementIndex]
+          );
+          if (captureResponse == OCR_RESPONSE_VALUE) return true;
+          if (captureResponse != OCR_RESPONSE_IGNORED) {
+            responseReceived = true;
+            retryCapture = true;
+            break;
           }
-
-          if (strncmp(buffer, "OCR_ERROR|", 10) == 0) {
-            char* errorCode = strchr(buffer + 10, '|');
-            if (errorCode) {
-              *errorCode = '\0';
-              errorCode++;
-            }
-
-            if (strlen(buffer + 10) == 1
-                && buffer[10] == ('0' + measurementIndex)) {
-              meterOverRange = errorCode
-                  && strcmp(errorCode, "OVER_RANGE") == 0;
-              meterError = errorCode
-                  && strcmp(errorCode, "METER_ERROR") == 0;
-              retryCapture = true;
-              break;
-            }
-          }
+        } else if (discardingLine) {
+          continue;
         } else if (bufferIndex < sizeof(buffer) - 1) {
           buffer[bufferIndex++] = c;
+        } else {
+          // Discard an oversized line instead of parsing a truncated reply.
+          bufferIndex = 0;
+          discardingLine = true;
         }
       }
 
       if (retryCapture) break;
     }
 
-    if (meterOverRange) {
+    if (captureResponse == OCR_RESPONSE_OVER_RANGE) {
       showMessage(
         String(F("METER SHOWS OL")),
         String(F("Over-range/open circuit")),
@@ -1142,11 +1164,19 @@ bool captureOcrMeasurement(int measurementIndex) {
         String(F("A=RETRY D=CANCEL"))
       );
     }
-    else if (meterError) {
+    else if (captureResponse == OCR_RESPONSE_METER_ERROR) {
       showMessage(
         String(F("METER ERROR")),
         String(F("No numeric reading")),
         String(F("Check tester display")),
+        String(F("A=RETRY D=CANCEL"))
+      );
+    }
+    else if (!responseReceived) {
+      showMessage(
+        String(F("CAMERA TIMEOUT")),
+        String(F("No Pi response")),
+        String(F("Check camera/gateway")),
         String(F("A=RETRY D=CANCEL"))
       );
     }

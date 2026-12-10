@@ -212,16 +212,50 @@ def _read_primary_display_reading(ocr_data):
 
 
 def _read_rapidocr_display_reading(ocr_result):
-    if isinstance(ocr_result, tuple) and ocr_result:
-        ocr_result = ocr_result[0]
+    output = ocr_result
+    if isinstance(output, tuple):
+        output = next(
+            (
+                item
+                for item in output
+                if getattr(item, "txts", None) is not None
+            ),
+            output,
+        )
 
-    texts = getattr(ocr_result, "txts", None)
+    texts = getattr(output, "txts", None)
+    boxes = getattr(output, "boxes", None)
+    if isinstance(output, tuple):
+        # RapidOCR 2.x returns (boxes, texts, timing), while newer releases
+        # return an object with .boxes and .txts.
+        sequence_texts = next(
+            (
+                item
+                for item in output
+                if isinstance(item, (list, tuple))
+                and item
+                and all(isinstance(text, str) for text in item)
+            ),
+            None,
+        )
+        if sequence_texts is not None:
+            texts = sequence_texts
+            boxes = next(
+                (
+                    item
+                    for item in output
+                    if item is not sequence_texts
+                    and isinstance(item, (list, tuple))
+                    and len(item) == len(sequence_texts)
+                ),
+                boxes,
+            )
+
     if not texts:
         return None
     if isinstance(texts, str):
         texts = (texts,)
 
-    boxes = getattr(ocr_result, "boxes", None)
     tsv = io.StringIO()
     writer = csv.writer(tsv, delimiter="\t")
     writer.writerow(
@@ -320,7 +354,7 @@ def read_ut501a_frame(
             rapidocr_result = rapidocr_engine(
                 numpy.asarray(sharpened.convert("RGB"))
             )
-        except (ImportError, OSError, RuntimeError, ValueError) as error:
+        except Exception as error:
             ocr_diagnostics.append(f"RapidOCR error={error}")
         else:
             rapid_reading = _read_rapidocr_display_reading(rapidocr_result)
@@ -340,6 +374,17 @@ def read_ut501a_frame(
                 else rapidocr_result
             )
             rapid_texts = getattr(rapid_output, "txts", None)
+            if not rapid_texts and isinstance(rapidocr_result, tuple):
+                rapid_texts = next(
+                    (
+                        item
+                        for item in rapidocr_result
+                        if isinstance(item, (list, tuple))
+                        and item
+                        and all(isinstance(text, str) for text in item)
+                    ),
+                    None,
+                )
             if rapid_texts:
                 ocr_diagnostics.append(
                     "RapidOCR=" + " ".join(str(text) for text in rapid_texts)[:200]
@@ -356,7 +401,7 @@ def read_ut501a_frame(
             ),
             timeout=OCR_TESSERACT_TIMEOUT_SECONDS,
         )
-    except RuntimeError as error:
+    except Exception as error:
         ocr_data = ""
         ocr_diagnostics.append(f"data timeout/error={error}")
 
@@ -384,7 +429,7 @@ def read_ut501a_frame(
             ),
             timeout=OCR_TESSERACT_TIMEOUT_SECONDS,
         )
-    except RuntimeError as error:
+    except Exception as error:
         ocr_diagnostics.append(f"text timeout/error={error}")
         text = ""
 
@@ -712,7 +757,7 @@ def _handle_capture_event(
             preview_frame=preview_frame,
             ocr_status_callback=ocr_status_callback,
         )
-    except (OSError, RuntimeError, ValueError) as error:
+    except Exception as error:
         if ocr_status_callback is not None:
             ocr_status_callback("failed", f"Not captured: {error}")
         error_code = (
