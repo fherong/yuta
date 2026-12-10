@@ -1,7 +1,6 @@
 pyserial
 requests
 Pillow
-pytesseract
 opencv-python
 rapidocr
 onnxruntime

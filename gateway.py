@@ -5,7 +5,6 @@ import math
 import os
 import re
 import sqlite3
-import statistics
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -23,11 +22,8 @@ OCR_REGION_PATH = os.getenv(
     os.path.expanduser("~/.local/share/yuta-gateway/ocr-region.json"),
 )
 OCR_TEST_SECONDS = 60
-OCR_TESSERACT_TIMEOUT_SECONDS = 4.0
 OCR_SAMPLE_INTERVAL = 0.5
-OCR_STABLE_SAMPLES = 1
-OCR_STABLE_WINDOW = 8
-OCR_STABILITY_TOLERANCE = 0.005
+OCR_READING_HISTORY = 8
 OCR_FIELDS = (
     "raw_ab",
     "raw_bc",
@@ -354,7 +350,7 @@ def _read_rapidocr_display_reading(ocr_result):
 
 def read_ut501a_frame(
     frame,
-    pytesseract_module,
+    _legacy_ocr_module=None,
     ocr_region=None,
     rapidocr_engine=None,
 ):
@@ -366,6 +362,8 @@ def read_ut501a_frame(
     height, width = frame.shape[:2]
     if height <= 0 or width <= 0:
         raise ValueError("Camera frame is too small for OCR")
+    if rapidocr_engine is None:
+        raise RuntimeError("RapidOCR is required for UT501A reading capture")
 
     if len(frame.shape) == 3 and frame.shape[2] == 3:
         frame = frame[:, :, ::-1].copy()
@@ -385,187 +383,78 @@ def read_ut501a_frame(
         bottom = round((ocr_region["y"] + ocr_region["height"]) * height)
         right = min(width, max(left + 1, right))
         bottom = min(height, max(top + 1, bottom))
-        image = image.crop(
-            (left, top, right, bottom)
-        )
+        image = image.crop((left, top, right, bottom))
         width, height = right - left, bottom - top
+
     image = ImageOps.autocontrast(image)
     sharpened = image.filter(
         ImageFilter.UnsharpMask(radius=1.5, percent=150, threshold=3)
     )
     resampling = getattr(Image, "Resampling", Image)
-    enlarged = sharpened.resize(
-        (width * 2, height * 2),
-        resampling.LANCZOS,
-    )
-    thresholded = enlarged.point(lambda pixel: 255 if pixel > 120 else 0)
-    ocr_diagnostics = []
-    rapid_reading = None
-    if rapidocr_engine is not None:
-        try:
-            import numpy
+    enlarged = sharpened.resize((width * 2, height * 2), resampling.LANCZOS)
+    import numpy
 
-            rapidocr_result = rapidocr_engine(
-                numpy.asarray(sharpened.convert("RGB"))
-            )
+    diagnostics = []
+
+    def run_rapidocr(image_to_read, label):
+        try:
+            result = rapidocr_engine(numpy.asarray(image_to_read.convert("RGB")))
         except Exception as error:
-            ocr_diagnostics.append(f"RapidOCR error={error}")
-        else:
-            rapid_reading = _read_rapidocr_display_reading(rapidocr_result)
-            if rapid_reading:
-                try:
-                    parse_ut501a_reading(rapid_reading)
-                except MeterReadingStatusError as error:
-                    return error.status
-                except ValueError:
-                    pass
-                else:
-                    if _ocr_has_decimal(rapid_reading):
-                        return rapid_reading
-                    first_rapid_reading = rapid_reading
-                    if not _ocr_needs_decimal_retry(first_rapid_reading):
-                        return first_rapid_reading
-                    # Decimal points can disappear at the camera's native
-                    # resolution. Re-read a larger version before accepting
-                    # an integer-looking token.
-                    try:
-                        enlarged_rapid_result = rapidocr_engine(
-                            numpy.asarray(enlarged.convert("RGB"))
-                        )
-                    except Exception as error:
-                        ocr_diagnostics.append(f"RapidOCR enlarged error={error}")
-                    else:
-                        enlarged_rapid_reading = _read_rapidocr_display_reading(
-                            enlarged_rapid_result
-                        )
-                        if enlarged_rapid_reading:
-                            try:
-                                parse_ut501a_reading(enlarged_rapid_reading)
-                            except (MeterReadingStatusError, ValueError):
-                                pass
-                            else:
-                                if (
-                                    _ocr_has_decimal(enlarged_rapid_reading)
-                                    and _ocr_digit_signature(enlarged_rapid_reading)
-                                    == _ocr_digit_signature(first_rapid_reading)
-                                ):
-                                    return enlarged_rapid_reading
-                                ocr_diagnostics.append(
-                                    f"RapidOCR enlarged={enlarged_rapid_reading}"
-                                )
-                    # RapidOCR is the primary reader. Once it has a valid
-                    # number, Tesseract must not reject or replace it; the
-                    # operator confirms or corrects it on the Arduino LCD.
-                    return first_rapid_reading
+            diagnostics.append(f"{label} error={error}")
+            return None, None
 
-            rapid_output = (
-                rapidocr_result[0]
-                if isinstance(rapidocr_result, tuple) and rapidocr_result
-                else rapidocr_result
-            )
-            rapid_texts = getattr(rapid_output, "txts", None)
-            if not rapid_texts and isinstance(rapidocr_result, tuple):
-                rapid_texts = next(
-                    (
-                        item
-                        for item in rapidocr_result
-                        if isinstance(item, (list, tuple))
-                        and item
-                        and all(isinstance(text, str) for text in item)
-                    ),
-                    None,
-                )
-            if rapid_texts:
-                ocr_diagnostics.append(
-                    "RapidOCR=" + " ".join(str(text) for text in rapid_texts)[:200]
-                )
+        reading = _read_rapidocr_display_reading(result)
+        if reading:
+            try:
+                parse_ut501a_reading(reading)
+            except MeterReadingStatusError as error:
+                return "status", error.status
+            except ValueError:
+                pass
             else:
-                ocr_diagnostics.append("RapidOCR=no text recognized")
+                return "reading", reading
 
-    try:
-        ocr_data = pytesseract_module.image_to_data(
-            enlarged,
-            config=(
-                "--psm 11 "
-                "-c tessedit_char_whitelist=0123456789.,MGOLER"
-            ),
-            timeout=OCR_TESSERACT_TIMEOUT_SECONDS,
+        output = result[0] if isinstance(result, tuple) and result else result
+        texts = getattr(output, "txts", None)
+        if not texts and isinstance(result, tuple):
+            texts = next(
+                (
+                    item
+                    for item in result
+                    if isinstance(item, (list, tuple))
+                    and item
+                    and all(isinstance(text, str) for text in item)
+                ),
+                None,
+            )
+        diagnostics.append(
+            f"{label}="
+            + (" ".join(str(text) for text in texts)[:200] if texts else "no text recognized")
         )
-    except Exception as error:
-        ocr_data = ""
-        ocr_diagnostics.append(f"data timeout/error={error}")
+        return None, None
 
-    display_reading = _read_primary_display_reading(ocr_data)
-    if display_reading:
-        return display_reading
+    native_kind, native_reading = run_rapidocr(sharpened, "RapidOCR")
+    if native_kind == "status":
+        return native_reading
+    if native_kind == "reading":
+        if _ocr_has_decimal(native_reading) or not _ocr_needs_decimal_retry(native_reading):
+            return native_reading
+        enlarged_kind, enlarged_reading = run_rapidocr(enlarged, "RapidOCR enlarged")
+        if enlarged_kind == "reading":
+            if (
+                _ocr_has_decimal(enlarged_reading)
+                and _ocr_digit_signature(enlarged_reading)
+                == _ocr_digit_signature(native_reading)
+            ):
+                return enlarged_reading
+        elif enlarged_kind == "status":
+            return enlarged_reading
+        return native_reading
 
-    if isinstance(ocr_data, str):
-        data_words = [
-            row.get("text", "").strip()
-            for row in csv.DictReader(ocr_data.splitlines(), delimiter="\t")
-            if row.get("text", "").strip()
-        ]
-        if data_words:
-            ocr_diagnostics.append("data=" + " ".join(data_words))
-
-    readings = []
-    statuses = []
-    try:
-        text = pytesseract_module.image_to_string(
-            thresholded,
-            config=(
-                "--psm 6 "
-                "-c tessedit_char_whitelist=0123456789.,MGOLER"
-            ),
-            timeout=OCR_TESSERACT_TIMEOUT_SECONDS,
-        )
-    except Exception as error:
-        ocr_diagnostics.append(f"text timeout/error={error}")
-        text = ""
-
-    if text.strip():
-        ocr_diagnostics.append("text=" + " ".join(text.split()))
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    candidates = lines + [
-        f"{lines[index]} {lines[index + 1]}"
-        for index in range(len(lines) - 1)
-    ]
-    for candidate in candidates:
-        try:
-            value_gohm = parse_ut501a_reading(candidate)
-        except MeterReadingStatusError as error:
-            statuses.append(error.status)
-        except ValueError:
-            continue
-        else:
-            readings.append((value_gohm, candidate))
-
-    if statuses:
-        status = max(set(statuses), key=statuses.count)
-        if statuses.count(status) >= 2 or not readings:
-            return status
-
-    if readings:
-        best_cluster = []
-        tied_clusters = False
-        for value, _ in readings:
-            tolerance = max(0.0001, abs(value) * OCR_STABILITY_TOLERANCE)
-            cluster = [
-                reading
-                for reading in readings
-                if abs(reading[0] - value) <= tolerance
-            ]
-            if len(cluster) > len(best_cluster):
-                best_cluster = cluster
-                tied_clusters = False
-            elif len(cluster) == len(best_cluster) and cluster != best_cluster:
-                tied_clusters = True
-        if best_cluster and not tied_clusters:
-            return best_cluster[-1][1]
-
-    if ocr_diagnostics:
-        return "RAW OCR: " + " | ".join(ocr_diagnostics)[:400]
-    return ""
+    enlarged_kind, enlarged_reading = run_rapidocr(enlarged, "RapidOCR enlarged")
+    if enlarged_kind in ("reading", "status"):
+        return enlarged_reading
+    return "RAW OCR: " + " | ".join(diagnostics)[:400] if diagnostics else ""
 
 
 def capture_last_stable_reading(
@@ -580,8 +469,8 @@ def capture_last_stable_reading(
     ocr_status_callback=None,
 ):
     deadline = monotonic() + duration
-    samples = deque(maxlen=OCR_STABLE_WINDOW)
-    latest_stable = None
+    samples = deque(maxlen=OCR_READING_HISTORY)
+    latest_reading = None
     last_status = None
     status_count = 0
     readable_count = 0
@@ -598,7 +487,7 @@ def capture_last_stable_reading(
             ocr_status_callback(phase, message, value_gohm)
 
     def consume_ocr_result(future):
-        nonlocal latest_stable, last_status, status_count
+        nonlocal latest_reading, last_status, status_count
         nonlocal readable_count, unreadable_count, last_ocr_output
         ocr_output = future.result()
         last_ocr_output = str(ocr_output).strip()[:240]
@@ -606,19 +495,16 @@ def capture_last_stable_reading(
         try:
             value = parse_ut501a_reading(ocr_output)
         except MeterReadingStatusError as error:
-            samples.clear()
-            latest_stable = None
+            unreadable_count += 1
             publish_status(
                 "unreadable",
-                f"Meter displays {error.status}; no numeric value captured",
+                f"RapidOCR sees meter status {error.status}; keeping the latest numeric reading",
             )
             if error.status == last_status:
                 status_count += 1
             else:
                 last_status = error.status
                 status_count = 1
-            if status_count >= 2:
-                raise error
         except ValueError:
             unreadable_count += 1
             detail = last_ocr_output or "No text recognized"
@@ -626,29 +512,19 @@ def capture_last_stable_reading(
             return
         else:
             readable_count += 1
-            publish_status(
-                "candidate",
-                f"Candidate (not saved): {last_ocr_output}",
-                value,
-            )
             last_status = None
             status_count = 0
             samples.append(value)
-            tolerance = max(0.0001, abs(value) * OCR_STABILITY_TOLERANCE)
-            matching_samples = [
-                sample for sample in samples if abs(sample - value) <= tolerance
-            ]
-            if len(matching_samples) >= OCR_STABLE_SAMPLES:
-                latest_stable = statistics.median(matching_samples)
-                publish_status(
-                    "captured",
-                    f"Captured: {latest_stable:g} GΩ",
-                    latest_stable,
-                )
+            latest_reading = value
+            publish_status(
+                "candidate",
+                f"Latest RapidOCR reading: {value:g} GΩ",
+                value,
+            )
 
-    publish_status("capturing", "Waiting for a valid OCR reading")
+    publish_status("capturing", "RapidOCR sampling for 60 seconds")
     try:
-        while monotonic() < deadline and latest_stable is None:
+        while monotonic() < deadline:
             if hasattr(camera, "capture_array"):
                 frame = camera.capture_array()
             else:
@@ -665,7 +541,7 @@ def capture_last_stable_reading(
                 ocr_future = None
                 next_sample = now + sample_interval
 
-            if ocr_future is None and latest_stable is None and now >= next_sample:
+            if ocr_future is None and now >= next_sample:
                 ocr_future = executor.submit(image_to_text, frame)
 
             # Keep the live preview responsive without encoding frames as fast
@@ -690,8 +566,10 @@ def capture_last_stable_reading(
         if owns_executor:
             executor.shutdown(wait=False, cancel_futures=True)
 
-    if latest_stable is None:
-        publish_status("failed", "Not captured: no valid OCR reading")
+    if latest_reading is None:
+        if status_count >= 2 and last_status:
+            raise MeterReadingStatusError(last_status)
+        publish_status("failed", "Not captured: RapidOCR found no numeric reading")
         print(f"[OCR DEBUG] Readable samples: {readable_count}")
         print(f"[OCR DEBUG] Unreadable samples: {unreadable_count}")
         print(f"[OCR DEBUG] Recent readings: {list(samples)}")
@@ -705,10 +583,15 @@ def capture_last_stable_reading(
         if final_sample_timed_out:
             details += "; final OCR sample exceeded capture deadline (still running)"
         raise ValueError(
-            "No valid UT501A resistance reading was detected during the capture window "
+            "RapidOCR did not detect a numeric UT501A reading during the 60-second capture window "
             f"({details})"
         )
-    return latest_stable
+    publish_status(
+        "captured",
+        f"60-second RapidOCR reading: {latest_reading:g} GΩ",
+        latest_reading,
+    )
+    return latest_reading
 
 
 def build_ocr_test_record(data, captured_values, timestamp=None):
@@ -1112,20 +995,20 @@ def run_ocr_gateway(
 
 def main():
     import cv2
-    import pytesseract
     import requests
     import serial
 
-    pytesseract.get_tesseract_version()
     rapidocr_engine = None
     try:
         from rapidocr import RapidOCR
 
         rapidocr_engine = RapidOCR()
     except (ImportError, OSError, RuntimeError) as error:
-        print(f"RapidOCR unavailable; using Tesseract fallback: {error}")
+        raise RuntimeError(
+            "RapidOCR is required for OCR gateway operation; install requirements.txt"
+        ) from error
     else:
-        print("RapidOCR enabled; Tesseract remains available as a fallback")
+        print("RapidOCR enabled as the sole recognition engine")
     preview_setting = os.getenv("CAMERA_PREVIEW")
     if preview_setting is None:
         preview_enabled = bool(os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY"))
@@ -1170,7 +1053,7 @@ def main():
             camera,
             lambda frame: read_ut501a_frame(
                 frame,
-                pytesseract,
+                None,
                 preview_server.get_ocr_region(),
                 rapidocr_engine,
             ),

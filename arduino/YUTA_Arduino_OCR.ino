@@ -1154,7 +1154,7 @@ bool captureOcrMeasurement(int measurementIndex) {
       String(F("CAMERA CAPTURING")),
       String(measurementNames[measurementIndex]),
       String(F("Hold value steady")),
-      String(F("Wait up to 60 sec"))
+      String(F("Sampling 60 sec"))
     );
 
     unsigned long startTime = millis();
