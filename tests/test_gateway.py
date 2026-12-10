@@ -479,6 +479,29 @@ class OCRReadingTests(unittest.TestCase):
         rapidocr.assert_called_once()
         pytesseract.image_to_data.assert_not_called()
 
+    def test_rapidocr_uses_original_resolution_to_reduce_pi_workload(self):
+        from PIL import Image as PILImage
+
+        class Frame:
+            shape = (80, 120)
+
+        rapidocr = Mock(
+            return_value=SimpleNamespace(boxes=None, txts=("25 G",), scores=(0.99,))
+        )
+
+        with patch(
+            "PIL.Image.fromarray",
+            return_value=PILImage.new("RGB", (120, 80), "white"),
+        ):
+            text = read_ut501a_frame(
+                Frame(),
+                Mock(),
+                rapidocr_engine=rapidocr,
+            )
+
+        self.assertEqual(text, "25 G")
+        self.assertEqual(rapidocr.call_args.args[0].shape, (80, 120, 3))
+
     def test_falls_back_to_tesseract_when_rapidocr_has_no_reading(self):
         class Frame:
             shape = (100, 120)

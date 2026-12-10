@@ -318,7 +318,7 @@ def read_ut501a_frame(
             import numpy
 
             rapidocr_result = rapidocr_engine(
-                numpy.asarray(enlarged.convert("RGB"))
+                numpy.asarray(sharpened.convert("RGB"))
             )
         except (ImportError, OSError, RuntimeError, ValueError) as error:
             ocr_diagnostics.append(f"RapidOCR error={error}")
