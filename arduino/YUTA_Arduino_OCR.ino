@@ -536,6 +536,20 @@ bool waitForEmployeeLoginResponse() {
   return false;
 }
 
+void showEmployeePinPrompt(int employeeIndex, const String &pin) {
+  String pinMask = "";
+  for (unsigned int i = 0; i < pin.length(); i++) pinMask += '*';
+
+  char suffix[4];
+  formatEmployeeIdSuffix(employees[employeeIndex].id, suffix);
+  showMessage(
+    String(F("PIN: ")) + String(employees[employeeIndex].name).substring(0, 15),
+    String(F("ID ending: ")) + String(suffix),
+    String(F("PIN: ")) + pinMask,
+    String(F("# OK * DEL D BACK"))
+  );
+}
+
 bool loginOperator() {
   operatorLoggedIn = false;
   strcpy(employeeId, "N/A");
@@ -549,27 +563,19 @@ bool loginOperator() {
   for (int attempt = 1; attempt <= 3; attempt++) {
     String pin = "";
     bool retryPin = false;
+    showEmployeePinPrompt(employeeIndex, pin);
 
     while (!retryPin) {
-      String pinMask = "";
-      for (unsigned int i = 0; i < pin.length(); i++) pinMask += '*';
-
-      char suffix[4];
-      formatEmployeeIdSuffix(employees[employeeIndex].id, suffix);
-      showMessage(
-        "PIN: " + String(employees[employeeIndex].name).substring(0, 15),
-        "ID ending: " + String(suffix),
-        "PIN: " + pinMask,
-        "# OK * DEL D BACK"
-      );
-
-      char key = keypad.getKey();
-      if (!key) continue;
+      char key = keypad.waitForKey();
 
       if (key >= '0' && key <= '9') {
-        if (pin.length() < 12) pin += key;
+        if (pin.length() < 12) {
+          pin += key;
+          showEmployeePinPrompt(employeeIndex, pin);
+        }
       } else if (key == '*') {
         if (pin.length() > 0) pin.remove(pin.length() - 1);
+        showEmployeePinPrompt(employeeIndex, pin);
       } else if (key == 'D') {
         pin.remove(0);
         return false;
@@ -577,6 +583,7 @@ bool loginOperator() {
         if (pin.length() < 8 || pin.length() > 12) {
           showMessage("PIN MUST BE 8-12", "Enter digits only");
           delay(1000);
+          showEmployeePinPrompt(employeeIndex, pin);
           continue;
         }
 
