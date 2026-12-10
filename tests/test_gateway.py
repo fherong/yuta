@@ -311,7 +311,10 @@ class OCRReadingTests(unittest.TestCase):
 
         self.assertEqual(text, "110 M")
         self.assertEqual(pytesseract.image_to_string.call_count, 1)
-        self.assertIn("--psm 7", pytesseract.image_to_string.call_args_list[0].kwargs["config"])
+        self.assertIn(
+            "--psm 6",
+            pytesseract.image_to_string.call_args_list[0].kwargs["config"],
+        )
         self.assertIn(
             "tessedit_char_whitelist=0123456789.,MGOLER",
             pytesseract.image_to_string.call_args_list[0].kwargs["config"],
@@ -449,7 +452,7 @@ class OCRReadingTests(unittest.TestCase):
                 return self
 
         pytesseract = Mock()
-        pytesseract.image_to_string.side_effect = ("", "110 M")
+        pytesseract.image_to_string.return_value = "110 M"
 
         with patch("PIL.Image.fromarray", return_value=Image()), patch(
             "PIL.ImageOps.autocontrast",
@@ -458,7 +461,9 @@ class OCRReadingTests(unittest.TestCase):
             text = read_ut501a_frame(Frame(), pytesseract)
 
         self.assertEqual(text, "110 M")
-        self.assertEqual(pytesseract.image_to_string.call_count, 2)
+        self.assertEqual(pytesseract.image_to_string.call_count, 1)
+        self.assertIn("--psm 11", pytesseract.image_to_data.call_args.kwargs["config"])
+        self.assertIn("--psm 6", pytesseract.image_to_string.call_args.kwargs["config"])
 
     def test_reads_over_range_status_without_a_fixed_display_position(self):
         class Frame:

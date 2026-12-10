@@ -227,12 +227,18 @@ def read_ut501a_frame(frame, pytesseract_module):
     sharpened = image.filter(
         ImageFilter.UnsharpMask(radius=1.5, percent=150, threshold=3)
     )
+    resampling = getattr(Image, "Resampling", Image)
+    enlarged = sharpened.resize(
+        (width * 2, height * 2),
+        resampling.LANCZOS,
+    )
+    thresholded = enlarged.point(lambda pixel: 255 if pixel > 120 else 0)
     ocr_diagnostics = []
     try:
         ocr_data = pytesseract_module.image_to_data(
-            sharpened,
+            enlarged,
             config=(
-                "--psm 7 "
+                "--psm 11 "
                 "-c tessedit_char_whitelist=0123456789.,MGOLER"
             ),
             timeout=OCR_TESSERACT_TIMEOUT_SECONDS,
@@ -254,45 +260,37 @@ def read_ut501a_frame(frame, pytesseract_module):
         if data_words:
             ocr_diagnostics.append("data=" + " ".join(data_words))
 
-    variants = (
-        sharpened,
-        sharpened.point(lambda pixel: 255 if pixel > 120 else 0),
-    )
-
     readings = []
     statuses = []
-    for processed in variants:
-        try:
-            text = pytesseract_module.image_to_string(
-                processed,
-                config=(
-                    "--psm 7 "
-                    "-c tessedit_char_whitelist=0123456789.,MGOLER"
-                ),
-                timeout=OCR_TESSERACT_TIMEOUT_SECONDS,
-            )
-        except RuntimeError as error:
-            ocr_diagnostics.append(f"text timeout/error={error}")
-            continue
+    try:
+        text = pytesseract_module.image_to_string(
+            thresholded,
+            config=(
+                "--psm 6 "
+                "-c tessedit_char_whitelist=0123456789.,MGOLER"
+            ),
+            timeout=OCR_TESSERACT_TIMEOUT_SECONDS,
+        )
+    except RuntimeError as error:
+        ocr_diagnostics.append(f"text timeout/error={error}")
+        text = ""
 
-        if text.strip():
-            ocr_diagnostics.append("text=" + " ".join(text.split()))
-        lines = [line.strip() for line in text.splitlines() if line.strip()]
-        candidates = lines + [
-            f"{lines[index]} {lines[index + 1]}"
-            for index in range(len(lines) - 1)
-        ]
-        for candidate in candidates:
-            try:
-                value_gohm = parse_ut501a_reading(candidate)
-            except MeterReadingStatusError as error:
-                statuses.append(error.status)
-            except ValueError:
-                continue
-            else:
-                readings.append((value_gohm, candidate))
-        if readings:
-            break
+    if text.strip():
+        ocr_diagnostics.append("text=" + " ".join(text.split()))
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    candidates = lines + [
+        f"{lines[index]} {lines[index + 1]}"
+        for index in range(len(lines) - 1)
+    ]
+    for candidate in candidates:
+        try:
+            value_gohm = parse_ut501a_reading(candidate)
+        except MeterReadingStatusError as error:
+            statuses.append(error.status)
+        except ValueError:
+            continue
+        else:
+            readings.append((value_gohm, candidate))
 
     if statuses:
         status = max(set(statuses), key=statuses.count)
