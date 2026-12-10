@@ -391,6 +391,39 @@ class OCRReadingTests(unittest.TestCase):
         self.assertEqual(parse_ut501a_reading(text), 5.5)
         pytesseract.image_to_string.assert_not_called()
 
+    def test_preserves_unreadable_ocr_text_for_capture_diagnostics(self):
+        class Frame:
+            shape = (100, 120)
+
+        class Image:
+            width = 100
+            height = 60
+
+            def convert(self, _mode):
+                return self
+
+            def resize(self, size, _resample):
+                self.width, self.height = size
+                return self
+
+            def filter(self, _filter):
+                return self
+
+            def point(self, _transform):
+                return self
+
+        pytesseract = Mock()
+        pytesseract.image_to_data.return_value = ""
+        pytesseract.image_to_string.return_value = "5.50 G 528"
+
+        with patch("PIL.Image.fromarray", return_value=Image()), patch(
+            "PIL.ImageOps.autocontrast",
+            side_effect=lambda value: value,
+        ):
+            text = read_ut501a_frame(Frame(), pytesseract)
+
+        self.assertIn("5.50 G 528", text)
+
     def test_retries_thresholded_images_when_grayscale_ocr_is_unclear(self):
         class Frame:
             shape = (100, 120)

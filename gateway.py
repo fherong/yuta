@@ -241,6 +241,16 @@ def read_ut501a_frame(frame, pytesseract_module):
     if display_reading:
         return display_reading
 
+    ocr_diagnostics = []
+    if isinstance(ocr_data, str):
+        data_words = [
+            row.get("text", "").strip()
+            for row in csv.DictReader(ocr_data.splitlines(), delimiter="\t")
+            if row.get("text", "").strip()
+        ]
+        if data_words:
+            ocr_diagnostics.append("data=" + " ".join(data_words))
+
     variants = (
         sharpened,
         sharpened.point(lambda pixel: 255 if pixel > 120 else 0),
@@ -258,6 +268,8 @@ def read_ut501a_frame(frame, pytesseract_module):
                     "-c tessedit_char_whitelist=0123456789.,MGOLER"
                 ),
             )
+            if text.strip():
+                ocr_diagnostics.append("text=" + " ".join(text.split()))
             lines = [line.strip() for line in text.splitlines() if line.strip()]
             candidates = lines + [
                 f"{lines[index]} {lines[index + 1]}"
@@ -296,6 +308,8 @@ def read_ut501a_frame(frame, pytesseract_module):
         if best_cluster and not tied_clusters:
             return best_cluster[-1][1]
 
+    if ocr_diagnostics:
+        return "RAW OCR: " + " | ".join(ocr_diagnostics)[:400]
     return ""
 
 
@@ -314,6 +328,9 @@ def capture_last_stable_reading(
     latest_stable = None
     last_status = None
     status_count = 0
+    readable_count = 0
+    unreadable_count = 0
+    last_ocr_output = ""
     owns_executor = ocr_executor is None
     executor = ocr_executor or ThreadPoolExecutor(max_workers=1)
     ocr_future = None
@@ -321,8 +338,11 @@ def capture_last_stable_reading(
 
     def consume_ocr_result(future):
         nonlocal latest_stable, last_status, status_count
+        nonlocal readable_count, unreadable_count, last_ocr_output
+        ocr_output = future.result()
+        last_ocr_output = str(ocr_output).strip()[:240]
         try:
-            value = parse_ut501a_reading(future.result())
+            value = parse_ut501a_reading(ocr_output)
         except MeterReadingStatusError as error:
             samples.clear()
             latest_stable = None
@@ -334,8 +354,10 @@ def capture_last_stable_reading(
             if status_count >= 2:
                 raise error
         except ValueError:
+            unreadable_count += 1
             return
         else:
+            readable_count += 1
             last_status = None
             status_count = 0
             samples.append(value)
@@ -389,7 +411,17 @@ def capture_last_stable_reading(
             executor.shutdown(wait=True)
 
     if latest_stable is None:
-        raise ValueError("No stable UT501A resistance reading was detected during the test")
+        details = (
+            f"{readable_count} readable and {unreadable_count} unreadable OCR samples"
+        )
+        if samples:
+            details += f"; recent readings: {list(samples)}"
+        if last_ocr_output:
+            details += f"; last OCR text: {last_ocr_output!r}"
+        raise ValueError(
+            "No stable UT501A resistance reading was detected during the test "
+            f"({details})"
+        )
     return latest_stable
 
 
