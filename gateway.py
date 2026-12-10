@@ -452,6 +452,7 @@ def capture_last_stable_reading(
     readable_count = 0
     unreadable_count = 0
     last_ocr_output = ""
+    final_sample_timed_out = False
     owns_executor = ocr_executor is None
     executor = ocr_executor or ThreadPoolExecutor(max_workers=1)
     ocr_future = None
@@ -544,9 +545,12 @@ def capture_last_stable_reading(
                 consume_ocr_result(ocr_future)
             else:
                 ocr_future.cancel()
+                final_sample_timed_out = True
                 unreadable_count += 1
-                last_ocr_output = "OCR sample exceeded capture deadline"
-                publish_status("unreadable", last_ocr_output)
+                publish_status(
+                    "unreadable",
+                    "OCR sample exceeded capture deadline",
+                )
     finally:
         if owns_executor:
             executor.shutdown(wait=False, cancel_futures=True)
@@ -563,6 +567,8 @@ def capture_last_stable_reading(
             details += f"; recent readings: {list(samples)}"
         if last_ocr_output:
             details += f"; last OCR text: {last_ocr_output!r}"
+        if final_sample_timed_out:
+            details += "; final OCR sample was still running at the deadline"
         raise ValueError(
             "No stable UT501A resistance reading was detected during the test "
             f"({details})"

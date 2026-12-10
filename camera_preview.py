@@ -307,7 +307,7 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
         </div>
       </div>
       <div class="ocr-region-controls">
-        <p class="ocr-region-help">Drag a box around the large reading and its M/G unit. OCR will read only inside the box. The live video remains unchanged.</p>
+        <p class="ocr-region-help">Drag a box around the large reading and its M/G unit. The box is applied automatically; OCR will read only inside the box. The live video remains unchanged.</p>
         <div class="ocr-region-actions">
           <button type="button" id="apply-ocr-region">APPLY OCR BOX</button>
           <button type="button" class="secondary-button" id="clear-ocr-region">USE FULL FRAME</button>
@@ -442,7 +442,8 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
         regionStatus.textContent = 'Box too small. Drag a larger box around the reading and unit.';
         return;
       }
-      regionStatus.textContent = 'Box selected. Tap APPLY OCR BOX to use it.';
+      regionStatus.textContent = 'Box selected. Applying OCR region...';
+      applyRegionButton.click();
     });
     frameImage.addEventListener('pointercancel', () => {
       if (!dragStart) return;
