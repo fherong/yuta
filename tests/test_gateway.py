@@ -432,6 +432,91 @@ class OCRReadingTests(unittest.TestCase):
         self.assertEqual(image.crop_box, (30, 10, 90, 90))
         self.assertEqual(image.resize_size, (120, 160))
 
+    def test_prefers_rapidocr_primary_display_result(self):
+        class Frame:
+            shape = (100, 120)
+
+        class Image:
+            def convert(self, _mode):
+                return self
+
+            def crop(self, _region):
+                return self
+
+            def filter(self, _filter):
+                return self
+
+            def resize(self, _size, _resample):
+                return self
+
+            def point(self, _transform):
+                return self
+
+        result = SimpleNamespace(
+            boxes=[
+                [[10, 10], [70, 10], [70, 50], [10, 50]],
+                [[72, 25], [90, 25], [90, 45], [72, 45]],
+                [[10, 70], [45, 70], [45, 85], [10, 85]],
+            ],
+            txts=("25", "GΩ", "528"),
+            scores=(0.99, 0.95, 0.9),
+        )
+        rapidocr = Mock(return_value=result)
+        pytesseract = Mock()
+
+        with patch("PIL.Image.fromarray", return_value=Image()), patch(
+            "PIL.ImageOps.autocontrast",
+            side_effect=lambda value: value,
+        ):
+            text = read_ut501a_frame(
+                Frame(),
+                pytesseract,
+                rapidocr_engine=rapidocr,
+            )
+
+        self.assertEqual(text, "25 G")
+        self.assertEqual(parse_ut501a_reading(text), 25)
+        rapidocr.assert_called_once()
+        pytesseract.image_to_data.assert_not_called()
+
+    def test_falls_back_to_tesseract_when_rapidocr_has_no_reading(self):
+        class Frame:
+            shape = (100, 120)
+
+        class Image:
+            def convert(self, _mode):
+                return self
+
+            def crop(self, _region):
+                return self
+
+            def filter(self, _filter):
+                return self
+
+            def resize(self, _size, _resample):
+                return self
+
+            def point(self, _transform):
+                return self
+
+        rapidocr = Mock(return_value=SimpleNamespace(boxes=[], txts=(), scores=()))
+        pytesseract = Mock()
+        pytesseract.image_to_data.return_value = ""
+        pytesseract.image_to_string.return_value = "25 G"
+
+        with patch("PIL.Image.fromarray", return_value=Image()), patch(
+            "PIL.ImageOps.autocontrast",
+            side_effect=lambda value: value,
+        ):
+            text = read_ut501a_frame(
+                Frame(),
+                pytesseract,
+                rapidocr_engine=rapidocr,
+            )
+
+        self.assertEqual(text, "25 G")
+        pytesseract.image_to_string.assert_called_once()
+
     def test_reads_a_value_and_unit_on_adjacent_ocr_lines(self):
         class Frame:
             shape = (100, 120)

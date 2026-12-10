@@ -1,4 +1,5 @@
 import csv
+import io
 import json
 import math
 import os
@@ -210,7 +211,74 @@ def _read_primary_display_reading(ocr_data):
     return candidate
 
 
-def read_ut501a_frame(frame, pytesseract_module, ocr_region=None):
+def _read_rapidocr_display_reading(ocr_result):
+    if isinstance(ocr_result, tuple) and ocr_result:
+        ocr_result = ocr_result[0]
+
+    texts = getattr(ocr_result, "txts", None)
+    if not texts:
+        return None
+    if isinstance(texts, str):
+        texts = (texts,)
+
+    boxes = getattr(ocr_result, "boxes", None)
+    tsv = io.StringIO()
+    writer = csv.writer(tsv, delimiter="\t")
+    writer.writerow(
+        (
+            "level",
+            "page_num",
+            "block_num",
+            "par_num",
+            "line_num",
+            "word_num",
+            "left",
+            "top",
+            "width",
+            "height",
+            "conf",
+            "text",
+        )
+    )
+    if boxes is not None:
+        for index, (text, box) in enumerate(zip(texts, boxes), start=1):
+            if not isinstance(text, str) or not text.strip():
+                continue
+            try:
+                points = list(box)
+                xs = [float(point[0]) for point in points]
+                ys = [float(point[1]) for point in points]
+                left, top = round(min(xs)), round(min(ys))
+                width = round(max(xs)) - left
+                height = round(max(ys)) - top
+            except (IndexError, TypeError, ValueError, OverflowError):
+                continue
+            if width <= 0 or height <= 0:
+                continue
+            writer.writerow(
+                (5, 1, 1, 1, 1, index, left, top, width, height, 100, text)
+            )
+
+    display_reading = _read_primary_display_reading(tsv.getvalue())
+    if display_reading:
+        return display_reading
+
+    combined_text = " ".join(text.strip() for text in texts if isinstance(text, str))
+    try:
+        parse_ut501a_reading(combined_text)
+    except MeterReadingStatusError as error:
+        return error.status
+    except ValueError:
+        return None
+    return combined_text
+
+
+def read_ut501a_frame(
+    frame,
+    pytesseract_module,
+    ocr_region=None,
+    rapidocr_engine=None,
+):
     if frame is None or not hasattr(frame, "shape") or len(frame.shape) < 2:
         raise ValueError("Camera returned an invalid frame")
 
@@ -245,6 +313,40 @@ def read_ut501a_frame(frame, pytesseract_module, ocr_region=None):
     )
     thresholded = enlarged.point(lambda pixel: 255 if pixel > 120 else 0)
     ocr_diagnostics = []
+    if rapidocr_engine is not None:
+        try:
+            import numpy
+
+            rapidocr_result = rapidocr_engine(
+                numpy.asarray(enlarged.convert("RGB"))
+            )
+        except (ImportError, OSError, RuntimeError, ValueError) as error:
+            ocr_diagnostics.append(f"RapidOCR error={error}")
+        else:
+            rapid_reading = _read_rapidocr_display_reading(rapidocr_result)
+            if rapid_reading:
+                try:
+                    parse_ut501a_reading(rapid_reading)
+                except MeterReadingStatusError as error:
+                    return error.status
+                except ValueError:
+                    pass
+                else:
+                    return rapid_reading
+
+            rapid_output = (
+                rapidocr_result[0]
+                if isinstance(rapidocr_result, tuple) and rapidocr_result
+                else rapidocr_result
+            )
+            rapid_texts = getattr(rapid_output, "txts", None)
+            if rapid_texts:
+                ocr_diagnostics.append(
+                    "RapidOCR=" + " ".join(str(text) for text in rapid_texts)[:200]
+                )
+            else:
+                ocr_diagnostics.append("RapidOCR=no text recognized")
+
     try:
         ocr_data = pytesseract_module.image_to_data(
             enlarged,
@@ -824,6 +926,15 @@ def main():
     import serial
 
     pytesseract.get_tesseract_version()
+    rapidocr_engine = None
+    try:
+        from rapidocr import RapidOCR
+
+        rapidocr_engine = RapidOCR()
+    except (ImportError, OSError, RuntimeError) as error:
+        print(f"RapidOCR unavailable; using Tesseract fallback: {error}")
+    else:
+        print("RapidOCR enabled; Tesseract remains available as a fallback")
     preview_setting = os.getenv("CAMERA_PREVIEW")
     if preview_setting is None:
         preview_enabled = bool(os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY"))
@@ -866,6 +977,7 @@ def main():
                 frame,
                 pytesseract,
                 preview_server.get_ocr_region(),
+                rapidocr_engine,
             ),
             preview_frame=show_camera_frame,
             ocr_status_callback=preview_server.set_ocr_status,

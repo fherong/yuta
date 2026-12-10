@@ -6,7 +6,7 @@ Use `gateway.py` with the OCR Arduino sketch, or `gatewayy.py` with the manual-e
 
 ### UT501A camera OCR
 
-Connect the Raspberry Pi Camera Module and frame the UNI-T UT501A display. The gateway uses Picamera2 by default. Install Tesseract and the Pi camera Python package:
+Connect the Raspberry Pi Camera Module and frame the UNI-T UT501A display. The gateway uses Picamera2 by default. Install Tesseract as the fallback OCR engine and install the RapidOCR/ONNX Python packages from `requirements.txt`:
 
 ```bash
 sudo apt install tesseract-ocr python3-venv python3-picamera2
@@ -36,7 +36,7 @@ SERIAL_PORT=/dev/ttyACM0 CAMERA_BACKEND=picamera2 .venv/bin/python gateway.py
 
 For a USB camera instead, set `CAMERA_BACKEND=usb`; `CAMERA_DEVICE` accepts an index (such as `0` or `1`) or a device path (such as `/dev/video0`).
 
-The OCR gateway serves a phone-friendly live preview at `http://<Pi-IP>:8080/`. Drag a box around the meter's large reading and its MΩ/GΩ unit, then select **APPLY OCR BOX**; OCR will crop and analyze only that area while the live video remains unchanged. The selection is saved in that browser and restored when the preview is reopened. Use **USE FULL FRAME** to remove the crop. The top-right OCR monitor shows each recognized candidate and distinguishes it from a stable captured value; candidates are not saved. Keep the display focused and avoid glare, since cropping cannot recover detail from a blurry image. Open the preview from a phone or tablet on the same local Wi-Fi network as the Pi. The video stream is served directly from the Pi and does not require internet; the cloud-hosted YUTA dashboard still requires internet. Find the Pi's local address with `hostname -I`. Set `CAMERA_WEB_PORT` to change the port. The optional OpenCV desktop preview can still be enabled with `CAMERA_PREVIEW=1` from a desktop session.
+The OCR gateway serves a phone-friendly live preview at `http://<Pi-IP>:8080/`. RapidOCR with ONNX Runtime is tried first; Tesseract is used if RapidOCR cannot produce a valid reading. Drag a box around the meter's large reading and its MΩ/GΩ unit, then select **APPLY OCR BOX**; OCR will crop and analyze only that area while the live video remains unchanged. The selection is saved in that browser and restored when the preview is reopened. Use **USE FULL FRAME** to remove the crop. The top-right OCR monitor shows each recognized candidate and distinguishes it from a stable captured value; candidates are not saved. Keep the display focused and avoid glare, since cropping cannot recover detail from a blurry image. Open the preview from a phone or tablet on the same local Wi-Fi network as the Pi. The video stream is served directly from the Pi and does not require internet; the cloud-hosted YUTA dashboard still requires internet. Find the Pi's local address with `hostname -I`. Set `CAMERA_WEB_PORT` to change the port. The optional OpenCV desktop preview can still be enabled with `CAMERA_PREVIEW=1` from a desktop session.
 
 The preview server listens on all Pi network interfaces by default for local phone access. Keep it on a trusted private network and do not forward its port to the public internet.
 
