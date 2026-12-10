@@ -935,6 +935,15 @@ void sendOcrTestCancelled() {
   Serial.println(F("\"}"));
 }
 
+void sendOcrCaptureOverride(int measurementIndex, float value) {
+  Serial.print(F("{\"event\":\"ocr_capture_override\",\"motorId\":\""));
+  Serial.print(jsonEscape(motors[selectedMotor].id));
+  Serial.print(F("\",\"index\":"));
+  Serial.print(measurementIndex);
+  Serial.print(F(",\"value\":"));
+  Serial.println(value, 6);
+}
+
 // =====================================================
 // SAFETY FAILURE RECORD
 // =====================================================
@@ -1033,6 +1042,30 @@ void sendTestRecord(
 // =====================================================
 // CAMERA OCR MEASUREMENTS
 // =====================================================
+
+bool confirmOcrMeasurement(int measurementIndex) {
+  while (true) {
+    showMessage(
+      String(F("VERIFY OCR ")) + String(measurementIndex + 1) + F("/6"),
+      String(measurementNames[measurementIndex]),
+      String(irValues[measurementIndex], 3) + F(" GOhm"),
+      String(F("A=OK C=TYPE D=EXIT"))
+    );
+
+    char key = keypad.getKey();
+    if (key == 'A') return true;
+    if (key == 'D') return false;
+    if (key != 'C') continue;
+
+    float correctedValue = 0;
+    if (!readNumber("MANUAL VALUE GOhm", correctedValue)) {
+      return false;
+    }
+
+    irValues[measurementIndex] = correctedValue;
+    sendOcrCaptureOverride(measurementIndex, correctedValue);
+  }
+}
 
 int parseOcrResponse(
   char* line,
@@ -1148,7 +1181,9 @@ bool captureOcrMeasurement(int measurementIndex) {
             measurementIndex,
             irValues[measurementIndex]
           );
-          if (captureResponse == OCR_RESPONSE_VALUE) return true;
+          if (captureResponse == OCR_RESPONSE_VALUE) {
+            return confirmOcrMeasurement(measurementIndex);
+          }
           if (captureResponse != OCR_RESPONSE_IGNORED) {
             responseReceived = true;
             retryCapture = true;

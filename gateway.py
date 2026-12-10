@@ -786,6 +786,47 @@ def _handle_capture_event(
     return pending_test
 
 
+def _handle_capture_override(message, pending_test, ocr_status_callback=None):
+    if not isinstance(pending_test, dict):
+        print("Ignoring OCR correction without an active test")
+        return pending_test
+
+    index = message.get("index")
+    if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(OCR_FIELDS):
+        print(f"Ignoring OCR correction with invalid index: {index}")
+        return pending_test
+
+    motor_id = message.get("motorId")
+    if not isinstance(motor_id, str) or motor_id.strip() != pending_test.get("motorId"):
+        print("Ignoring OCR correction for a different motor")
+        return pending_test
+
+    captured = pending_test.get("captured")
+    if not isinstance(captured, dict) or index != len(captured) - 1:
+        print("Ignoring OCR correction outside the current measurement review")
+        return pending_test
+
+    value = message.get("value")
+    if isinstance(value, bool):
+        print("Ignoring non-numeric OCR correction")
+        return pending_test
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        print("Ignoring non-numeric OCR correction")
+        return pending_test
+    if not math.isfinite(value) or value < 0:
+        print("Ignoring invalid OCR correction value")
+        return pending_test
+
+    field = OCR_FIELDS[index]
+    captured[field] = value
+    if ocr_status_callback is not None:
+        ocr_status_callback("captured", f"Operator confirmed: {value:g} GΩ", value)
+    print(f"Operator corrected {field} to {value:g} GΩ")
+    return pending_test
+
+
 def _wait_with_camera_preview(camera, preview_frame, duration):
     if preview_frame is None:
         time.sleep(duration)
@@ -934,6 +975,13 @@ def run_ocr_gateway(
                                 camera,
                                 image_to_text,
                                 preview_frame,
+                                ocr_status_callback,
+                            )
+                            continue
+                        if event == "ocr_capture_override":
+                            pending_test = _handle_capture_override(
+                                message,
+                                pending_test,
                                 ocr_status_callback,
                             )
                             continue
