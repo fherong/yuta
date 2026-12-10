@@ -991,7 +991,7 @@ void sendSafetyFailure(bool auxSafe, bool voltageSafe) {
 
 // =====================================================
 // TEST RECORD
-// Sends test metadata; the Pi retains its own captured readings.
+// Sends metadata and operator-reviewed readings for the final saved record.
 // =====================================================
 
 void sendTestRecord(
@@ -1035,7 +1035,14 @@ void sendTestRecord(
 
   json += "\"operatorName\":\"";
   json += jsonEscape(operatorName);
-  json += "\"";
+  json += "\",\"ocrReadings\":[";
+
+  for (int i = 0; i < 6; i++) {
+    if (i > 0) json += ",";
+    json += String(irValues[i], 6);
+  }
+
+  json += "]";
 
   json += "}";
 

@@ -156,8 +156,11 @@ def _ocr_digit_signature(text):
     units = OCR_UNIT_PATTERN.findall(text)
     if len(units) > 1:
         return None
+    number = numbers[0]
+    if "." in number:
+        number = number.rstrip("0").rstrip(".")
     return (
-        numbers[0].replace(".", ""),
+        number.replace(".", ""),
         units[0].upper() if units else DEFAULT_OCR_UNIT,
     )
 
@@ -470,6 +473,7 @@ def capture_last_stable_reading(
 ):
     deadline = monotonic() + duration
     samples = deque(maxlen=OCR_READING_HISTORY)
+    decimal_readings = {}
     latest_reading = None
     last_status = None
     status_count = 0
@@ -511,6 +515,16 @@ def capture_last_stable_reading(
             publish_status("unreadable", f"Unreadable: {detail}")
             return
         else:
+            raw_text = str(ocr_output).replace(",", ".")
+            signature = _ocr_digit_signature(raw_text)
+            if signature and _ocr_has_decimal(raw_text):
+                decimal_readings[signature] = value
+            elif signature and signature in decimal_readings:
+                # RapidOCR occasionally drops a faint decimal point on one
+                # frame (for example, 5.50 becomes 55). Keep the decimal
+                # position observed elsewhere in this same 60-second test.
+                value = decimal_readings[signature]
+
             readable_count += 1
             last_status = None
             status_count = 0
@@ -592,6 +606,28 @@ def capture_last_stable_reading(
         latest_reading,
     )
     return latest_reading
+
+
+def _reviewed_values_from_message(message, captured_values):
+    """Use the final Arduino-reviewed values as the authoritative record."""
+    reported_values = message.get("ocrReadings")
+    if reported_values is None:
+        return captured_values
+    if not isinstance(reported_values, list) or len(reported_values) != len(OCR_FIELDS):
+        raise ValueError("Arduino must report all six reviewed OCR readings")
+
+    reviewed = {}
+    for field, value in zip(OCR_FIELDS, reported_values):
+        if isinstance(value, bool):
+            raise ValueError(f"{field} reviewed reading must be numeric")
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            raise ValueError(f"{field} reviewed reading must be numeric") from None
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(f"{field} reviewed reading must be finite and non-negative")
+        reviewed[field] = value
+    return reviewed
 
 
 def build_ocr_test_record(data, captured_values, timestamp=None):
@@ -966,7 +1002,10 @@ def run_ocr_gateway(
 
                             record = build_ocr_test_record(
                                 message,
-                                pending_test["captured"],
+                                _reviewed_values_from_message(
+                                    message,
+                                    pending_test["captured"],
+                                ),
                             )
                             _save_record(arduino, record, queue, session)
                             pending_test = None
