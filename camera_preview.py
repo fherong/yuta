@@ -190,11 +190,6 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
     .status.error::before { background: #dc2626; }
     .frame { position: relative; overflow: hidden; background: #1c1917; border: 2px solid #cbd5e1; }
     img { display: block; width: 100%; height: auto; max-height: 68vh; min-height: 200px; object-fit: contain; }
-    .ocr-box { position: absolute; left: 8%; top: 20%; width: 84%; height: 60%; border: 2px solid #4ade80; box-shadow: 0 0 0 999px #0005; pointer-events: none; }
-    .unit-box { position: absolute; left: 75.2%; top: 32%; width: 10.1%; height: 36%; border: 2px dashed #facc15; pointer-events: none; }
-    .legend { display: flex; flex-wrap: wrap; gap: .75rem 1rem; padding-top: .85rem; color: #57534e; font-size: .72rem; font-weight: 700; }
-    .legend span::before { content: ""; display: inline-block; width: .75rem; height: .75rem; margin-right: .4rem; vertical-align: -.05rem; border: 2px solid #4ade80; }
-    .legend .unit::before { border: 2px dashed #facc15; }
     details { margin-top: 1.25rem; padding: 1rem clamp(.85rem, 2.5vw, 1.5rem); }
     summary { cursor: pointer; color: #1c1917; font-size: .8rem; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; }
     details > p { max-width: 48rem; margin: .75rem 0; color: #57534e; font-size: .78rem; line-height: 1.5; }
@@ -233,7 +228,7 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
       <div>
         <p class="eyebrow">Y.U.T.A. Telemetry System</p>
         <h1>Camera Preview</h1>
-        <p class="subtitle">Live view and wireless setup for your tester.</p>
+        <p class="subtitle">Live view and wireless setup for your tester. OCR searches the full frame automatically.</p>
       </div>
     </header>
     <section class="connection-card" aria-label="Pi network connection status">
@@ -255,10 +250,7 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
       </div>
       <div class="frame">
         <img id="camera" src="/stream.mjpg" alt="Live camera feed">
-        <div class="ocr-box" aria-hidden="true"></div>
-        <div class="unit-box" aria-hidden="true"></div>
       </div>
-      <div class="legend"><span>OCR reading area</span><span class="unit">M/G unit area</span></div>
     </section>
     <details>
       <summary>Set up site Wi-Fi</summary>

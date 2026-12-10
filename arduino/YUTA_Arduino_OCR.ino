@@ -1043,6 +1043,8 @@ bool captureOcrMeasurement(int measurementIndex) {
     char buffer[96];
     int bufferIndex = 0;
     bool retryCapture = false;
+    bool meterOverRange = false;
+    bool meterError = false;
 
     while (millis() - startTime < 75000) {
       while (Serial.available()) {
@@ -1091,8 +1093,18 @@ bool captureOcrMeasurement(int measurementIndex) {
           }
 
           if (strncmp(buffer, "OCR_ERROR|", 10) == 0) {
+            char* errorCode = strchr(buffer + 10, '|');
+            if (errorCode) {
+              *errorCode = '\0';
+              errorCode++;
+            }
+
             if (strlen(buffer + 10) == 1
                 && buffer[10] == ('0' + measurementIndex)) {
+              meterOverRange = errorCode
+                  && strcmp(errorCode, "OVER_RANGE") == 0;
+              meterError = errorCode
+                  && strcmp(errorCode, "METER_ERROR") == 0;
               retryCapture = true;
               break;
             }
@@ -1105,11 +1117,29 @@ bool captureOcrMeasurement(int measurementIndex) {
       if (retryCapture) break;
     }
 
-    showMessage(
-      String(F("NO STABLE VALUE")),
-      String(measurementNames[measurementIndex]),
-      String(F("A=RETRY D=CANCEL"))
-    );
+    if (meterOverRange) {
+      showMessage(
+        String(F("METER SHOWS OL")),
+        String(F("Over-range/open circuit")),
+        String(F("Check leads/connection")),
+        String(F("A=RETRY D=CANCEL"))
+      );
+    }
+    else if (meterError) {
+      showMessage(
+        String(F("METER ERROR")),
+        String(F("No numeric reading")),
+        String(F("Check tester display")),
+        String(F("A=RETRY D=CANCEL"))
+      );
+    }
+    else {
+      showMessage(
+        String(F("NO STABLE VALUE")),
+        String(measurementNames[measurementIndex]),
+        String(F("A=RETRY D=CANCEL"))
+      );
+    }
 
     while (true) {
       key = keypad.getKey();

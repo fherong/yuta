@@ -36,7 +36,7 @@ SERIAL_PORT=/dev/ttyACM0 CAMERA_BACKEND=picamera2 .venv/bin/python gateway.py
 
 For a USB camera instead, set `CAMERA_BACKEND=usb`; `CAMERA_DEVICE` accepts an index (such as `0` or `1`) or a device path (such as `/dev/video0`).
 
-The OCR gateway serves a phone-friendly live preview at `http://<PI-IP>:8080/`, including a green outline for the OCR area and a yellow outline for the M/G unit. Open it from a phone or tablet on the same local Wi-Fi network as the Pi. The video stream is served directly from the Pi and does not require internet; the cloud-hosted YUTA dashboard still requires internet. Find the Pi's local address with `hostname -I`. Set `CAMERA_WEB_PORT` to change the port. The optional OpenCV desktop preview can still be enabled with `CAMERA_PREVIEW=1` from a desktop session.
+The OCR gateway serves a phone-friendly live preview at `http://<Pi-IP>:8080/`. OCR searches the full camera frame, so the meter display does not need to be placed inside a fixed on-screen box; keep the display visible, focused, and large enough to read. Open the preview from a phone or tablet on the same local Wi-Fi network as the Pi. The video stream is served directly from the Pi and does not require internet; the cloud-hosted YUTA dashboard still requires internet. Find the Pi's local address with `hostname -I`. Set `CAMERA_WEB_PORT` to change the port. The optional OpenCV desktop preview can still be enabled with `CAMERA_PREVIEW=1` from a desktop session.
 
 The preview server listens on all Pi network interfaces by default for local phone access. Keep it on a trusted private network and do not forward its port to the public internet.
 
@@ -54,9 +54,9 @@ Run the OCR gateway as described above, connect a phone or tablet to `YUTA-Setup
 
 If the Wi-Fi interface is not named `wlan0`, pass its name as the second installer argument, for example `sudo bash deploy/setup-yuta-network.sh YOUR_PI_USERNAME wlan1`. This setup targets Raspberry Pi OS Trixie with NetworkManager; do not use it on older Raspberry Pi OS releases.
 
-The sketch requests one camera capture for each of the six winding positions. Each capture lasts 60 seconds; four consecutive OCR samples must agree within 0.5%, and the latest stable sample in that window is kept. The LCD shows the captured GΩ value for review before the final safety check and save. If no stable value is found, the operator can retry that position or cancel the test.
+The sketch requests one camera capture for each of the six winding positions. Each capture lasts 60 seconds; at least four of the latest eight readable samples must agree within 0.5%. Occasional unreadable frames no longer discard good samples. The LCD shows the captured GΩ value for review before the final safety check and save. If no stable value is found, the operator can retry that position or cancel the test. Common non-numeric meter indicators such as `OL` and `ERR` are reported as statuses and are never saved as numeric measurements.
 
-The OCR reads the numeric display separately from its MΩ/GΩ unit. MΩ readings are normalized to GΩ before saving, so the website and maintenance threshold receive consistent values. If the unit is not recognized, that sample is rejected rather than being interpreted at the wrong scale.
+The OCR reads the numeric display together with its MΩ/GΩ unit anywhere in the camera frame. MΩ readings are normalized to GΩ before saving, so the website and maintenance threshold receive consistent values. If the unit is not recognized, that sample is rejected rather than being interpreted at the wrong scale.
 
 OCR values are normalized into `raw_ab_GOhm` through `raw_cg_GOhm`. Corresponding `raw_ab` through `raw_cg` values are stored in MΩ so the website can apply its existing `<5 MΩ` maintenance rule. The website displays the normalized GΩ values. OCR does not invent temperature, status, or safety values.
 

@@ -19,6 +19,8 @@ CAMERA_WEB_PORT = int(os.getenv("CAMERA_WEB_PORT", "8080"))
 OCR_TEST_SECONDS = 60
 OCR_SAMPLE_INTERVAL = 0.5
 OCR_STABLE_SAMPLES = 4
+OCR_STABLE_WINDOW = 8
+OCR_STABILITY_TOLERANCE = 0.005
 OCR_FIELDS = (
     "raw_ab",
     "raw_bc",
@@ -29,6 +31,18 @@ OCR_FIELDS = (
 )
 OCR_NUMBER_PATTERN = re.compile(r"(?<![\d.])(?:\d+(?:\.\d*)?|\.\d+)(?![\d.])")
 OCR_UNIT_PATTERN = re.compile(r"[MG]", re.IGNORECASE)
+OCR_STATUS_PATTERN = re.compile(r"(OL|0L|OVERLOAD|ERR|ERROR)(?:[MG])?")
+
+
+class MeterReadingStatusError(ValueError):
+    def __init__(self, status):
+        self.status = status
+        self.error_code = "OVER_RANGE" if status == "OL" else "METER_ERROR"
+        if status == "OL":
+            message = "UT501A displays OL (over-range); no numeric resistance was captured"
+        else:
+            message = f"UT501A displays {status}; no numeric resistance was captured"
+        super().__init__(message)
 
 
 def open_usb_camera(cv2_module, device=None):
@@ -99,6 +113,12 @@ def parse_ut501a_reading(text):
     if not isinstance(text, str):
         raise ValueError("OCR output must be text")
 
+    normalized_status = re.sub(r"[^A-Z0-9]", "", text.upper())
+    status_match = OCR_STATUS_PATTERN.fullmatch(normalized_status)
+    if status_match:
+        status = "OL" if status_match.group(1) in ("OL", "0L", "OVERLOAD") else "ERR"
+        raise MeterReadingStatusError(status)
+
     matches = OCR_NUMBER_PATTERN.findall(text.replace(",", "."))
     if len(matches) != 1:
         raise ValueError("OCR did not identify exactly one resistance value")
@@ -119,17 +139,15 @@ def read_ut501a_frame(frame, pytesseract_module):
     from PIL import Image, ImageFilter, ImageOps
 
     height, width = frame.shape[:2]
-    top, bottom = int(height * 0.2), int(height * 0.8)
-    left, right = int(width * 0.08), int(width * 0.92)
-    if bottom <= top or right <= left:
+    if height <= 0 or width <= 0:
         raise ValueError("Camera frame is too small for OCR")
 
     if len(frame.shape) == 3 and frame.shape[2] == 3:
         frame = frame[:, :, ::-1].copy()
-    image = Image.fromarray(frame).crop((left, top, right, bottom)).convert("L")
+    image = Image.fromarray(frame).convert("L")
     image = ImageOps.autocontrast(image)
     image = image.resize(
-        (image.width * 3, image.height * 3),
+        (image.width * 2, image.height * 2),
         Image.Resampling.LANCZOS,
     )
     sharpened = image.filter(
@@ -137,35 +155,58 @@ def read_ut501a_frame(frame, pytesseract_module):
     )
     variants = (
         sharpened,
-        image.point(lambda pixel: 255 if pixel > 120 else 0),
-        image.point(lambda pixel: 255 if pixel > 170 else 0),
+        sharpened.point(lambda pixel: 255 if pixel > 120 else 0),
+        sharpened.point(lambda pixel: 255 if pixel > 170 else 0),
     )
 
-    last_result = ""
+    readings = []
+    statuses = []
     for processed in variants:
-        number_text = pytesseract_module.image_to_string(
-            processed,
-            config="--psm 7 -c tessedit_char_whitelist=0123456789.,",
-        )
-        unit_region = processed.crop(
-            (
-                int(processed.width * 0.80),
-                int(processed.height * 0.2),
-                int(processed.width * 0.92),
-                int(processed.height * 0.8),
+        for page_segmentation_mode in (11, 6):
+            text = pytesseract_module.image_to_string(
+                processed,
+                config=(
+                    f"--psm {page_segmentation_mode} "
+                    "-c tessedit_char_whitelist=0123456789.,MGOLER"
+                ),
             )
-        )
-        unit_text = pytesseract_module.image_to_string(
-            unit_region,
-            config="--psm 10 -c tessedit_char_whitelist=MG",
-        )
-        last_result = f"{number_text} {unit_text}"
-        try:
-            parse_ut501a_reading(last_result)
-        except ValueError:
-            continue
-        return last_result
-    return last_result
+            for line in text.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    value_gohm = parse_ut501a_reading(line)
+                except MeterReadingStatusError as error:
+                    statuses.append(error.status)
+                except ValueError:
+                    continue
+                else:
+                    readings.append((value_gohm, line))
+
+    if statuses:
+        status = max(set(statuses), key=statuses.count)
+        if statuses.count(status) >= 2 or not readings:
+            return status
+
+    if readings:
+        best_cluster = []
+        tied_clusters = False
+        for value, _ in readings:
+            tolerance = max(0.0001, abs(value) * OCR_STABILITY_TOLERANCE)
+            cluster = [
+                reading
+                for reading in readings
+                if abs(reading[0] - value) <= tolerance
+            ]
+            if len(cluster) > len(best_cluster):
+                best_cluster = cluster
+                tied_clusters = False
+            elif len(cluster) == len(best_cluster) and cluster != best_cluster:
+                tied_clusters = True
+        if best_cluster and not tied_clusters:
+            return best_cluster[-1][1]
+
+    return ""
 
 
 def capture_last_stable_reading(
@@ -179,25 +220,43 @@ def capture_last_stable_reading(
     ocr_executor=None,
 ):
     deadline = monotonic() + duration
-    samples = deque(maxlen=OCR_STABLE_SAMPLES)
+    samples = deque(maxlen=OCR_STABLE_WINDOW)
     latest_stable = None
+    last_status = None
+    status_count = 0
     owns_executor = ocr_executor is None
     executor = ocr_executor or ThreadPoolExecutor(max_workers=1)
     ocr_future = None
     next_sample = monotonic()
 
     def consume_ocr_result(future):
-        nonlocal latest_stable
+        nonlocal latest_stable, last_status, status_count
         try:
-            samples.append(parse_ut501a_reading(future.result()))
-        except ValueError:
+            value = parse_ut501a_reading(future.result())
+        except MeterReadingStatusError as error:
             samples.clear()
+            latest_stable = None
+            if error.status == last_status:
+                status_count += 1
+            else:
+                last_status = error.status
+                status_count = 1
+            if status_count >= 2:
+                raise error
+        except ValueError:
+            return
         else:
-            if len(samples) == OCR_STABLE_SAMPLES:
-                low, high = min(samples), max(samples)
-                tolerance = max(0.0001, statistics.median(samples) * 0.005)
-                if high - low <= tolerance:
-                    latest_stable = samples[-1]
+            last_status = None
+            status_count = 0
+            samples.append(value)
+            tolerance = max(0.0001, abs(value) * OCR_STABILITY_TOLERANCE)
+            matching_samples = [
+                sample for sample in samples if abs(sample - value) <= tolerance
+            ]
+            if len(matching_samples) >= OCR_STABLE_SAMPLES:
+                latest_stable = statistics.median(matching_samples)
+            else:
+                latest_stable = None
 
     try:
         while monotonic() < deadline:
@@ -306,9 +365,10 @@ def build_ocr_test_record(data, captured_values, timestamp=None):
     return record
 
 
-def _write_capture_result(arduino, index, value=None):
+def _write_capture_result(arduino, index, value=None, error_code=None):
     if value is None:
-        line = f"OCR_ERROR|{index}\n"
+        suffix = f"|{error_code}" if error_code else ""
+        line = f"OCR_ERROR|{index}{suffix}\n"
     else:
         line = f"OCR_RESULT|{index}|{value:.6f}\n"
     arduino.write(line.encode("ascii"))
@@ -378,7 +438,12 @@ def _handle_capture_event(
             preview_frame=preview_frame,
         )
     except (OSError, RuntimeError, ValueError) as error:
-        _write_capture_result(arduino, index)
+        error_code = (
+            error.error_code
+            if isinstance(error, MeterReadingStatusError)
+            else None
+        )
+        _write_capture_result(arduino, index, error_code=error_code)
         print(f"OCR capture failed for {field}: {error}")
         return pending_test
 

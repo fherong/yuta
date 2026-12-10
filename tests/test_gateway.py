@@ -15,6 +15,7 @@ from camera_preview import (
 )
 from gateway import (
     OCR_FIELDS,
+    MeterReadingStatusError,
     _save_record,
     _handle_capture_event,
     build_ocr_test_record,
@@ -102,8 +103,9 @@ class OCRReadingTests(unittest.TestCase):
             self.assertIn("Camera Preview", page)
             self.assertIn("#fbf9f5", page)
             self.assertIn("[hidden] { display: none !important; }", page)
-            self.assertIn("ocr-box", page)
-            self.assertIn("unit-box", page)
+            self.assertIn("OCR searches the full frame automatically", page)
+            self.assertNotIn("ocr-box", page)
+            self.assertNotIn("unit-box", page)
             self.assertIn("Set up site Wi-Fi", page)
             self.assertIn('id="network-select"', page)
             self.assertIn('id="scan-networks"', page)
@@ -256,7 +258,7 @@ class OCRReadingTests(unittest.TestCase):
     def test_parses_a_single_ut501a_reading(self):
         self.assertEqual(parse_ut501a_reading(" 1,25 GΩ "), 1.25)
         with self.assertRaisesRegex(ValueError, "exactly one"):
-            parse_ut501a_reading("OL")
+            parse_ut501a_reading("not a reading")
         with self.assertRaisesRegex(ValueError, "exactly one"):
             parse_ut501a_reading("1.2 500 G")
 
@@ -266,7 +268,14 @@ class OCRReadingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "MΩ or GΩ"):
             parse_ut501a_reading("110")
 
-    def test_reads_the_numeric_value_and_unit_separately(self):
+    def test_identifies_non_numeric_meter_statuses(self):
+        with self.assertRaisesRegex(MeterReadingStatusError, "over-range") as error:
+            parse_ut501a_reading("O.L MΩ")
+        self.assertEqual(error.exception.error_code, "OVER_RANGE")
+        with self.assertRaisesRegex(MeterReadingStatusError, "ERR"):
+            parse_ut501a_reading("ERR")
+
+    def test_reads_a_value_anywhere_in_the_full_frame(self):
         class Frame:
             shape = (100, 120)
 
@@ -275,7 +284,7 @@ class OCRReadingTests(unittest.TestCase):
             height = 60
 
             def crop(self, _region):
-                return self
+                raise AssertionError("OCR should not rely on a fixed crop")
 
             def convert(self, _mode):
                 return self
@@ -292,7 +301,7 @@ class OCRReadingTests(unittest.TestCase):
 
         image = Image()
         pytesseract = Mock()
-        pytesseract.image_to_string.side_effect = ("110", "M")
+        pytesseract.image_to_string.return_value = "UT501A\n110 M"
 
         with patch("PIL.Image.fromarray", return_value=image), patch(
             "PIL.ImageOps.autocontrast",
@@ -301,13 +310,11 @@ class OCRReadingTests(unittest.TestCase):
             text = read_ut501a_frame(Frame(), pytesseract)
 
         self.assertEqual(text, "110 M")
+        self.assertEqual(pytesseract.image_to_string.call_count, 6)
+        self.assertIn("--psm 11", pytesseract.image_to_string.call_args_list[0].kwargs["config"])
         self.assertIn(
-            "tessedit_char_whitelist=0123456789.,",
+            "tessedit_char_whitelist=0123456789.,MGOLER",
             pytesseract.image_to_string.call_args_list[0].kwargs["config"],
-        )
-        self.assertIn(
-            "tessedit_char_whitelist=MG",
-            pytesseract.image_to_string.call_args_list[1].kwargs["config"],
         )
 
     def test_retries_thresholded_images_when_grayscale_ocr_is_unclear(self):
@@ -335,7 +342,7 @@ class OCRReadingTests(unittest.TestCase):
                 return self
 
         pytesseract = Mock()
-        pytesseract.image_to_string.side_effect = ("", "", "110", "M")
+        pytesseract.image_to_string.side_effect = ("", "noise", "", "110 M", "", "")
 
         with patch("PIL.Image.fromarray", return_value=Image()), patch(
             "PIL.ImageOps.autocontrast",
@@ -344,7 +351,36 @@ class OCRReadingTests(unittest.TestCase):
             text = read_ut501a_frame(Frame(), pytesseract)
 
         self.assertEqual(text, "110 M")
-        self.assertEqual(pytesseract.image_to_string.call_count, 4)
+        self.assertEqual(pytesseract.image_to_string.call_count, 6)
+
+    def test_reads_over_range_status_without_a_fixed_display_position(self):
+        class Frame:
+            shape = (100, 120)
+
+        class Image:
+            width = 100
+            height = 60
+
+            def convert(self, _mode):
+                return self
+
+            def resize(self, size, _resample):
+                self.width, self.height = size
+                return self
+
+            def filter(self, _filter):
+                return self
+
+            def point(self, _transform):
+                return self
+
+        pytesseract = Mock()
+        pytesseract.image_to_string.return_value = "OL"
+        with patch("PIL.Image.fromarray", return_value=Image()), patch(
+            "PIL.ImageOps.autocontrast",
+            side_effect=lambda value: value,
+        ):
+            self.assertEqual(read_ut501a_frame(Frame(), pytesseract), "OL")
 
     def test_builds_record_with_raw_gohm_and_mohm_values_for_status(self):
         data = {
@@ -437,6 +473,65 @@ class OCRReadingTests(unittest.TestCase):
 
         self.assertEqual(value, 2.0)
         self.assertGreater(len(preview_frames), 80)
+
+    def test_capture_ignores_unreadable_frames_and_one_numeric_outlier(self):
+        class Clock:
+            now = 0
+
+            def monotonic(self):
+                return self.now
+
+            def sleep(self, duration):
+                self.now += duration
+
+        class Camera:
+            frame = 0
+
+            def read(self):
+                self.frame += 1
+                return True, self.frame
+
+        clock = Clock()
+        readings = iter(
+            ["1.0 G", "", "1.0 G", "2.0 G", "1.0 G", "1.0 G", "1.0 G", "1.0 G"]
+        )
+        value = capture_last_stable_reading(
+            Camera(),
+            lambda frame: next(readings),
+            duration=4,
+            sample_interval=0.25,
+            monotonic=clock.monotonic,
+            sleep=clock.sleep,
+            ocr_executor=self.ImmediateExecutor(),
+        )
+
+        self.assertEqual(value, 1.0)
+
+    def test_capture_reports_repeated_over_range_status(self):
+        class Clock:
+            now = 0
+
+            def monotonic(self):
+                return self.now
+
+            def sleep(self, duration):
+                self.now += duration
+
+        class Camera:
+            def read(self):
+                return True, None
+
+        clock = Clock()
+        with self.assertRaisesRegex(MeterReadingStatusError, "over-range"):
+            capture_last_stable_reading(
+                Camera(),
+                lambda _frame: "OL",
+                duration=2,
+                sample_interval=0.25,
+                monotonic=clock.monotonic,
+                sleep=clock.sleep,
+                ocr_executor=self.ImmediateExecutor(),
+            )
 
     def test_capture_fails_when_no_four_samples_are_within_tolerance(self):
         class Clock:
@@ -605,6 +700,33 @@ class OCRSerialFlowTests(unittest.TestCase):
 
         self.assertIs(result, pending)
         arduino.write.assert_called_once_with(b"OCR_ERROR|0\n")
+        self.assertEqual(pending["captured"], {})
+
+    def test_non_numeric_meter_status_is_sent_to_the_arduino(self):
+        arduino = Mock()
+        pending = {
+            "motorId": "motor-001",
+            "captured": {},
+        }
+        message = {
+            "event": "ocr_capture_started",
+            "motorId": "motor-001",
+            "index": 0,
+        }
+
+        with patch(
+            "gateway.capture_last_stable_reading",
+            side_effect=MeterReadingStatusError("OL"),
+        ):
+            _handle_capture_event(
+                arduino,
+                message,
+                pending,
+                Mock(),
+                lambda frame: "",
+            )
+
+        arduino.write.assert_called_once_with(b"OCR_ERROR|0|OVER_RANGE\n")
         self.assertEqual(pending["captured"], {})
 
 
