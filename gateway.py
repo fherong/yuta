@@ -534,7 +534,11 @@ def capture_last_stable_reading(
             if ocr_future is None and now >= next_sample:
                 ocr_future = executor.submit(image_to_text, frame)
 
-            poll_interval = 0.01 if preview_frame is not None else sample_interval
+            # Keep the live preview responsive without encoding frames as fast
+            # as the loop can run. The OCR worker samples independently at
+            # sample_interval, so 10 fps is enough for the preview and leaves
+            # more CPU for image processing on the Pi.
+            poll_interval = 0.1 if preview_frame is not None else sample_interval
             sleep(min(poll_interval, max(0, deadline - monotonic())))
 
         if ocr_future is not None:

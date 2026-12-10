@@ -198,7 +198,7 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
   <meta name="theme-color" content="#fbf9f5">
   <title>YUTA Camera Preview</title>
   <style>
-    :root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", Arial, sans-serif; background: #fbf9f5; color: #1c1917; }
+    :root { color-scheme: light; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; background: #fbf9f5; color: #1c1917; }
     * { box-sizing: border-box; }
     body { margin: 0; min-height: 100vh; background: #fbf9f5; }
     main { width: min(100%, 1080px); margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); }
@@ -226,12 +226,12 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
     .frame { overflow: hidden; background: #1c1917; border: 2px solid #cbd5e1; }
     .frame-image { position: relative; width: 100%; touch-action: none; user-select: none; }
     .frame-image img { display: block; width: 100%; height: auto; max-height: 68vh; object-fit: contain; pointer-events: none; }
-    .ocr-region-box { position: absolute; z-index: 1; border: 3px solid #a3e635; background: #a3e63526; box-shadow: 0 0 0 9999px #00000055; pointer-events: none; }
+    .ocr-region-box { position: absolute; z-index: 1; border: 3px solid #a855f7; background: #a855f726; box-shadow: 0 0 0 9999px #00000055; pointer-events: none; }
     .ocr-monitor { position: absolute; z-index: 2; top: .65rem; right: .65rem; max-width: min(80%, 19rem); padding: .55rem .7rem; border: 2px solid #a8a29e; background: #1c1917eF; color: #fbf9f5; box-shadow: 0 2px 6px #0008; pointer-events: none; }
     .ocr-monitor-label { display: block; margin-bottom: .2rem; color: #d6d3d1; font-size: .58rem; font-weight: 900; letter-spacing: .14em; }
     #ocr-monitor-message { display: block; overflow-wrap: anywhere; font-size: .75rem; font-weight: 800; line-height: 1.35; }
     .ocr-monitor[data-phase="captured"] { border-color: #86efac; }
-    .ocr-monitor[data-phase="candidate"] { border-color: #fde047; }
+    .ocr-monitor[data-phase="candidate"] { border-color: #c084fc; }
     .ocr-monitor[data-phase="failed"], .ocr-monitor[data-phase="unreadable"] { border-color: #fca5a5; }
     .ocr-region-controls { display: grid; gap: .65rem; margin-top: .9rem; }
     .ocr-region-help, #ocr-region-status { margin: 0; color: #57534e; font-size: .75rem; line-height: 1.5; }
