@@ -18,6 +18,7 @@ BAUD_RATE = gatewayy.BAUD_RATE
 CAMERA_WEB_HOST = os.getenv("CAMERA_WEB_HOST", "0.0.0.0")
 CAMERA_WEB_PORT = int(os.getenv("CAMERA_WEB_PORT", "8080"))
 OCR_TEST_SECONDS = 15
+OCR_TESSERACT_TIMEOUT_SECONDS = 1.5
 OCR_SAMPLE_INTERVAL = 0.5
 OCR_STABLE_SAMPLES = 4
 OCR_STABLE_WINDOW = 8
@@ -223,25 +224,27 @@ def read_ut501a_frame(frame, pytesseract_module):
         frame = frame[:, :, ::-1].copy()
     image = Image.fromarray(frame).convert("L")
     image = ImageOps.autocontrast(image)
-    image = image.resize(
-        (image.width * 2, image.height * 2),
-        Image.Resampling.LANCZOS,
-    )
     sharpened = image.filter(
         ImageFilter.UnsharpMask(radius=1.5, percent=150, threshold=3)
     )
-    ocr_data = pytesseract_module.image_to_data(
-        sharpened,
-        config=(
-            "--psm 11 "
-            "-c tessedit_char_whitelist=0123456789.,MGOLER"
-        ),
-    )
+    ocr_diagnostics = []
+    try:
+        ocr_data = pytesseract_module.image_to_data(
+            sharpened,
+            config=(
+                "--psm 7 "
+                "-c tessedit_char_whitelist=0123456789.,MGOLER"
+            ),
+            timeout=OCR_TESSERACT_TIMEOUT_SECONDS,
+        )
+    except RuntimeError as error:
+        ocr_data = ""
+        ocr_diagnostics.append(f"data timeout/error={error}")
+
     display_reading = _read_primary_display_reading(ocr_data)
     if display_reading:
         return display_reading
 
-    ocr_diagnostics = []
     if isinstance(ocr_data, str):
         data_words = [
             row.get("text", "").strip()
@@ -254,36 +257,42 @@ def read_ut501a_frame(frame, pytesseract_module):
     variants = (
         sharpened,
         sharpened.point(lambda pixel: 255 if pixel > 120 else 0),
-        sharpened.point(lambda pixel: 255 if pixel > 170 else 0),
     )
 
     readings = []
     statuses = []
     for processed in variants:
-        for page_segmentation_mode in (11, 6):
+        try:
             text = pytesseract_module.image_to_string(
                 processed,
                 config=(
-                    f"--psm {page_segmentation_mode} "
+                    "--psm 7 "
                     "-c tessedit_char_whitelist=0123456789.,MGOLER"
                 ),
+                timeout=OCR_TESSERACT_TIMEOUT_SECONDS,
             )
-            if text.strip():
-                ocr_diagnostics.append("text=" + " ".join(text.split()))
-            lines = [line.strip() for line in text.splitlines() if line.strip()]
-            candidates = lines + [
-                f"{lines[index]} {lines[index + 1]}"
-                for index in range(len(lines) - 1)
-            ]
-            for candidate in candidates:
-                try:
-                    value_gohm = parse_ut501a_reading(candidate)
-                except MeterReadingStatusError as error:
-                    statuses.append(error.status)
-                except ValueError:
-                    continue
-                else:
-                    readings.append((value_gohm, candidate))
+        except RuntimeError as error:
+            ocr_diagnostics.append(f"text timeout/error={error}")
+            continue
+
+        if text.strip():
+            ocr_diagnostics.append("text=" + " ".join(text.split()))
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        candidates = lines + [
+            f"{lines[index]} {lines[index + 1]}"
+            for index in range(len(lines) - 1)
+        ]
+        for candidate in candidates:
+            try:
+                value_gohm = parse_ut501a_reading(candidate)
+            except MeterReadingStatusError as error:
+                statuses.append(error.status)
+            except ValueError:
+                continue
+            else:
+                readings.append((value_gohm, candidate))
+        if readings:
+            break
 
     if statuses:
         status = max(set(statuses), key=statuses.count)
@@ -395,21 +404,16 @@ def capture_last_stable_reading(
             poll_interval = 0.01 if preview_frame is not None else sample_interval
             sleep(min(poll_interval, max(0, deadline - monotonic())))
 
-        while (
-            preview_frame is not None
-            and ocr_future is not None
-            and not ocr_future.done()
-        ):
-            success, frame = camera.read()
-            if success:
-                preview_frame(frame)
-            sleep(0.01)
-
         if ocr_future is not None:
-            consume_ocr_result(ocr_future)
+            if ocr_future.done():
+                consume_ocr_result(ocr_future)
+            else:
+                ocr_future.cancel()
+                unreadable_count += 1
+                last_ocr_output = "OCR sample exceeded capture deadline"
     finally:
         if owns_executor:
-            executor.shutdown(wait=True)
+            executor.shutdown(wait=False, cancel_futures=True)
 
     if latest_stable is None:
         print(f"[OCR DEBUG] Readable samples: {readable_count}")

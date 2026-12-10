@@ -310,8 +310,8 @@ class OCRReadingTests(unittest.TestCase):
             text = read_ut501a_frame(Frame(), pytesseract)
 
         self.assertEqual(text, "110 M")
-        self.assertEqual(pytesseract.image_to_string.call_count, 6)
-        self.assertIn("--psm 11", pytesseract.image_to_string.call_args_list[0].kwargs["config"])
+        self.assertEqual(pytesseract.image_to_string.call_count, 1)
+        self.assertIn("--psm 7", pytesseract.image_to_string.call_args_list[0].kwargs["config"])
         self.assertIn(
             "tessedit_char_whitelist=0123456789.,MGOLER",
             pytesseract.image_to_string.call_args_list[0].kwargs["config"],
@@ -449,7 +449,7 @@ class OCRReadingTests(unittest.TestCase):
                 return self
 
         pytesseract = Mock()
-        pytesseract.image_to_string.side_effect = ("", "noise", "", "110 M", "", "")
+        pytesseract.image_to_string.side_effect = ("", "110 M")
 
         with patch("PIL.Image.fromarray", return_value=Image()), patch(
             "PIL.ImageOps.autocontrast",
@@ -458,7 +458,7 @@ class OCRReadingTests(unittest.TestCase):
             text = read_ut501a_frame(Frame(), pytesseract)
 
         self.assertEqual(text, "110 M")
-        self.assertEqual(pytesseract.image_to_string.call_count, 6)
+        self.assertEqual(pytesseract.image_to_string.call_count, 2)
 
     def test_reads_over_range_status_without_a_fixed_display_position(self):
         class Frame:
@@ -613,6 +613,43 @@ class OCRReadingTests(unittest.TestCase):
         )
 
         self.assertEqual(value, 1.0)
+
+    def test_capture_returns_at_deadline_if_ocr_is_still_running(self):
+        class Clock:
+            now = 0
+
+            def monotonic(self):
+                return self.now
+
+            def sleep(self, duration):
+                self.now += duration
+
+        class Camera:
+            def read(self):
+                return True, object()
+
+        class PendingExecutor:
+            def __init__(self):
+                self.future = Future()
+
+            def submit(self, _function, _frame):
+                return self.future
+
+        clock = Clock()
+        executor = PendingExecutor()
+        with self.assertRaisesRegex(ValueError, "exceeded capture deadline"):
+            capture_last_stable_reading(
+                Camera(),
+                lambda frame: "5.50 G",
+                duration=1,
+                sample_interval=0.25,
+                monotonic=clock.monotonic,
+                sleep=clock.sleep,
+                ocr_executor=executor,
+            )
+
+        self.assertEqual(clock.now, 1)
+        self.assertTrue(executor.future.cancelled())
 
     def test_capture_reports_repeated_over_range_status(self):
         class Clock:
