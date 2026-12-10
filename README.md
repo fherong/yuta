@@ -50,7 +50,7 @@ sudo bash deploy/setup-yuta-network.sh YOUR_PI_USERNAME
 
 The script asks for a WPA2 password and creates a `YUTA-Setup` recovery hotspot with a low autoconnect priority. The password is shown once at install time; record it securely. It also installs a restricted root helper so the gateway can save a site Wi-Fi profile without running the gateway itself as root. The helper accepts changes only while the Pi is connected to its `YUTA-Setup` hotspot.
 
-Run the OCR gateway as described above, connect a phone or tablet to `YUTA-Setup`, and open `http://10.42.0.1:8080/`. Use **Set up site Wi-Fi** to scan nearby networks, select the site's Wi-Fi, and enter its password. Hidden networks can still be entered manually. After saving, the Pi switches from `YUTA-Setup` to the selected network, so reconnect the phone to that network. On future boots it will automatically prefer the saved site network; if that network is unavailable, NetworkManager can activate `YUTA-Setup` again. The camera preview works through either connection without internet.
+Run the OCR gateway as described above, connect a phone or tablet to `YUTA-Setup`, and open `http://10.42.0.1:8080/`. Use **Set up site Wi-Fi** to scan nearby networks, select the site's Wi-Fi, and enter its password. Hidden networks can still be entered manually. After saving, the Pi switches from `YUTA-Setup` to the selected network, so reconnect the phone to that network. The camera page shows whether the Pi joined site Wi-Fi and can reach Firebase. On future boots it will automatically prefer the saved site network; if that network is unavailable, NetworkManager can activate `YUTA-Setup` again. The camera preview works through either connection without internet.
 
 If the Wi-Fi interface is not named `wlan0`, pass its name as the second installer argument, for example `sudo bash deploy/setup-yuta-network.sh YOUR_PI_USERNAME wlan1`. This setup targets Raspberry Pi OS Trixie with NetworkManager; do not use it on older Raspberry Pi OS releases.
 
@@ -84,11 +84,13 @@ Install and enable the OCR service so the camera preview and gateway start autom
 sudo bash deploy/install-yuta-ocr-service.sh YOUR_PI_USERNAME
 ```
 
-Replace `YOUR_PI_USERNAME` with the Pi login name. The installer uses the repository's actual location and enables the service to start now and on every boot. It expects the Python environment at `.venv` as set up above. The default serial port is `/dev/ttyACM0` and the default camera backend is `picamera2`; pass optional values if needed, for example `sudo bash deploy/install-yuta-ocr-service.sh YOUR_PI_USERNAME /dev/ttyUSB0 usb`.
+Replace `YOUR_PI_USERNAME` with the Pi login name. The installer uses the repository's actual location and enables the service to start now and on every boot. It expects the Python environment at `.venv` as set up above. The default serial port is `/dev/ttyACM0` and the default camera backend is `picamera2`; pass optional values if needed, for example `sudo bash deploy/install-yuta-ocr-service.sh YOUR_PI_USERNAME /dev/ttyUSB0 usb`. Re-run the installer after pulling updates so the restricted keypad power-off helper and permissions are installed.
 
 Check the service and logs with `systemctl status yuta-ocr-gateway.service` and `journalctl -u yuta-ocr-gateway.service -f`. The optional `/etc/yuta-gateway.env` file can hold `FIREBASE_AUTH_TOKEN=...`; keep it off the repository and restrict access to it. The separate `yuta-gateway.service` remains configured for manual keypad mode; run only one gateway at a time because both use the same Arduino serial port.
 
 Each Arduino test record is committed to a local SQLite queue before cloud sync. The default database is `~/.local/share/yuta-gateway/telemetry.sqlite3` on the Pi's local storage (normally its SD card); set `YUTA_QUEUE_DB_PATH` to use another path. The gateway retries pending records every five seconds and after restart, and removes a queued record only after both `/live` and `/history` accept it. Motor and employee caches are stored in the same database. The gateway starts at boot without waiting for internet; pending results sync automatically after connectivity returns. A first-time setup still needs internet to download motor and employee data. During an outage, Firebase dashboards cannot show newly queued results until they sync.
+
+When the Arduino is idle, press **B** to open the Pi shutdown confirmation, then press **#** to confirm or **\*** / **D** to cancel. The gateway uses a root-owned fixed helper that permits only a graceful `systemctl poweroff`; it does not grant the service shell or general sudo access. The LCD asks the operator to wait 30 seconds before disconnecting power. Do not initiate shutdown during a test.
 
 ## Web application
 

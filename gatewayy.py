@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 import time
 import uuid
 
@@ -41,6 +42,7 @@ QUEUE_DB_PATH = Path(
         str(Path.home() / ".local" / "share" / "yuta-gateway" / "telemetry.sqlite3"),
     )
 ).expanduser()
+SHUTDOWN_HELPER_PATH = "/usr/local/sbin/yuta-poweroff"
 
 
 # =====================================================
@@ -571,6 +573,48 @@ def _derive_pin_verifier(pin, salt):
     )
 
 
+def request_pi_shutdown(arduino):
+    helper = SHUTDOWN_HELPER_PATH
+    try:
+        check = subprocess.run(
+            ["sudo", "-n", helper, "--check"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"Pi shutdown unavailable: {error}")
+        arduino.write(b"SHUTDOWN|ERROR\n")
+        arduino.flush()
+        return False
+
+    if check.returncode != 0:
+        detail = check.stderr.strip() or check.stdout.strip()
+        print(f"Pi shutdown unavailable: {detail or 'helper check failed'}")
+        arduino.write(b"SHUTDOWN|ERROR\n")
+        arduino.flush()
+        return False
+
+    arduino.write(b"SHUTDOWN|STARTING\n")
+    arduino.flush()
+    time.sleep(1)
+
+    try:
+        subprocess.run(
+            ["sudo", "-n", helper, "--poweroff"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"Pi shutdown command failed: {error}")
+        return False
+
+    return True
+
+
 # =====================================================
 # FIREBASE SYNCHRONIZATION
 # =====================================================
@@ -707,6 +751,10 @@ def run_gateway():
                         ).strip()
 
                         if not line:
+                            continue
+
+                        if line == "SHUTDOWN":
+                            request_pi_shutdown(arduino)
                             continue
 
                         # ---------------------------------

@@ -62,6 +62,11 @@ sed \
   "$TEMPLATE" > "$TMP_UNIT"
 
 install -o root -g root -m 0644 "$TMP_UNIT" /etc/systemd/system/yuta-ocr-gateway.service
+install -o root -g root -m 0755 "$PROJECT_DIR/deploy/yuta-poweroff" /usr/local/sbin/yuta-poweroff
+printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/yuta-poweroff --check, /usr/local/sbin/yuta-poweroff --poweroff\n' "$SERVICE_USER" \
+  > /etc/sudoers.d/yuta-shutdown
+chmod 0440 /etc/sudoers.d/yuta-shutdown
+visudo -cf /etc/sudoers.d/yuta-shutdown
 systemctl daemon-reload
 systemctl enable --now yuta-ocr-gateway.service
 

@@ -107,6 +107,7 @@ export default function App() {
   // Modals & User Management
   const [showAddMotorModal, setShowAddMotorModal] = useState(false);
   const [showCameraAccess, setShowCameraAccess] = useState(false);
+  const [showNetworkGuide, setShowNetworkGuide] = useState(false);
   const [cameraAddress, setCameraAddress] = useState('');
   const [cameraAddressError, setCameraAddressError] = useState('');
   const [newMotorName, setNewMotorName] = useState('');
@@ -393,6 +394,7 @@ export default function App() {
   const handleOpenCameraAccess = () => {
     setCameraAddress(window.localStorage.getItem('yuta-camera-url') || '');
     setCameraAddressError('');
+    setShowNetworkGuide(false);
     setShowCameraAccess(true);
   };
 
@@ -1096,13 +1098,14 @@ export default function App() {
       </nav>
 
       {showCameraAccess && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-5 backdrop-blur-sm">
-          <section
+        <div className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-black/50 p-4 backdrop-blur-sm sm:p-5">
+          <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="camera-access-title"
-            className="w-full max-w-lg border-2 border-[#cbd5e1] bg-[#fbf9f5] p-6 shadow-2xl sm:p-8"
+            className={`flex max-h-[92vh] w-full flex-col overflow-y-auto border-2 border-[#cbd5e1] bg-[#fbf9f5] shadow-2xl lg:flex-row ${showNetworkGuide ? 'max-w-5xl' : 'max-w-lg'}`}
           >
+          <section className="w-full p-5 sm:p-8 lg:flex-1">
             <div className="mb-5 flex items-start justify-between gap-4">
               <div>
                 <span className="text-[10px] font-bold tracking-[0.2em] text-[#57534e]">LOCAL CAMERA ACCESS</span>
@@ -1118,8 +1121,20 @@ export default function App() {
               </button>
             </div>
             <p className="mb-5 text-xs leading-relaxed text-[#57534e]">
-              The camera is hosted on the Pi and can only be opened from a device on the same local Wi-Fi.
+              The camera is hosted on the Pi. Your phone or laptop must join the Pi hotspot or the same local Wi-Fi.
             </p>
+            <button
+              type="button"
+              onClick={() => setShowNetworkGuide((visible) => !visible)}
+              aria-expanded={showNetworkGuide}
+              aria-controls="camera-network-guide"
+              className="mb-4 w-full border-2 border-[#cbd5e1] bg-white px-4 py-3 text-left text-xs font-black tracking-widest text-[#1c1917] hover:border-purple-700 hover:text-purple-900"
+            >
+              {showNetworkGuide ? 'HIDE CONNECTION GUIDE' : 'HOW DO I CONNECT IT?'}
+              <span className="mt-1 block text-[10px] font-bold tracking-normal text-[#57534e]">
+                Follow the steps to get the Pi onto site Wi-Fi or a phone hotspot
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => openCameraUrl(CAMERA_PREVIEW_URL)}
@@ -1162,6 +1177,54 @@ export default function App() {
               </button>
             </form>
           </section>
+          {showNetworkGuide && (
+            <aside
+              id="camera-network-guide"
+              aria-label="Network connection instructions"
+              className="w-full border-t-2 border-[#e2d8cd] bg-[#f8f5ee] p-5 sm:p-7 lg:max-h-[92vh] lg:w-[360px] lg:shrink-0 lg:overflow-y-auto lg:border-l-2 lg:border-t-0"
+            >
+              <div className="mb-5 flex items-start justify-between gap-3">
+                <div>
+                  <span className="text-[10px] font-bold tracking-[0.2em] text-purple-900">NETWORK SETUP</span>
+                  <h4 className="mt-1 text-lg font-black uppercase">Get the Pi online</h4>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowNetworkGuide(false)}
+                  aria-label="Close network guide"
+                  className="px-2 py-1 text-sm font-bold text-[#57534e] hover:text-[#1c1917]"
+                >
+                  X
+                </button>
+              </div>
+              <ol className="space-y-4 text-xs leading-relaxed text-[#44403c]">
+                <li className="flex gap-3">
+                  <span className="grid h-6 w-6 shrink-0 place-items-center border border-purple-700 font-black text-purple-900">1</span>
+                  <span><strong>Join YUTA-Setup.</strong> In your phone’s Wi-Fi settings, connect to the Pi’s hotspot. If the phone warns “No internet,” stay connected; that is expected during setup.</span>
+                </li>
+                <li className="flex gap-3">
+                  <span className="grid h-6 w-6 shrink-0 place-items-center border border-purple-700 font-black text-purple-900">2</span>
+                  <span><strong>Open the Pi camera page.</strong> Return here and choose <strong>OPEN VIA YUTA-SETUP</strong>. The page should open at <code>10.42.0.1:8080</code>.</span>
+                </li>
+                <li className="flex gap-3">
+                  <span className="grid h-6 w-6 shrink-0 place-items-center border border-purple-700 font-black text-purple-900">3</span>
+                  <span><strong>Choose an internet network.</strong> On the camera page, open <strong>Set up site Wi-Fi</strong>, scan, select the site network or phone hotspot, enter its password, and connect.</span>
+                </li>
+                <li className="flex gap-3">
+                  <span className="grid h-6 w-6 shrink-0 place-items-center border border-purple-700 font-black text-purple-900">4</span>
+                  <span><strong>Reconnect your phone.</strong> The Pi leaves YUTA-Setup while it joins the selected network. Connect your phone to that same network, then reopen the camera page if needed.</span>
+                </li>
+                <li className="flex gap-3">
+                  <span className="grid h-6 w-6 shrink-0 place-items-center border border-purple-700 font-black text-purple-900">5</span>
+                  <span><strong>Confirm the status.</strong> At the top of the Pi camera page, check for <strong>Site Wi-Fi joined</strong> and <strong>Firebase reachable</strong>. If Firebase is not reachable, check that the network has internet access.</span>
+                </li>
+              </ol>
+              <p className="mt-5 border-l-2 border-amber-500 bg-amber-50 p-3 text-[11px] leading-relaxed text-amber-950">
+                YUTA-Setup is a local recovery hotspot; it does not by itself provide internet. If a phone is supplying the mobile hotspot, use a second phone or laptop to configure the Pi. Test results are stored on the Pi and sync to Firebase when the Pi can reach it.
+              </p>
+            </aside>
+          )}
+          </div>
         </div>
       )}
 

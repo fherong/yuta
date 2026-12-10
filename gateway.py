@@ -469,6 +469,10 @@ def run_ocr_gateway(
                         if not line:
                             continue
 
+                        if line == "SHUTDOWN":
+                            gatewayy.request_pi_shutdown(arduino)
+                            continue
+
                         if line == "LIST?":
                             try:
                                 gatewayy.send_motor_list(

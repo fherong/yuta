@@ -1,5 +1,8 @@
 import ipaddress
 import json
+import os
+import socket
+import ssl
 import subprocess
 import threading
 import time
@@ -9,6 +12,10 @@ from urllib.parse import urlsplit
 
 SETUP_NETWORK = ipaddress.ip_network("10.42.0.0/24")
 WIFI_CONFIGURATOR = "/usr/local/sbin/yuta-configure-wifi"
+FIREBASE_DATABASE_URL = os.getenv(
+    "FIREBASE_DATABASE_URL",
+    "https://yuta-db-default-rtdb.asia-southeast1.firebasedatabase.app",
+).rstrip("/")
 
 
 def configure_site_wifi(client_address, ssid, password):
@@ -49,8 +56,8 @@ def configure_site_wifi(client_address, ssid, password):
             "the YUTA-Setup hotspot should remain available."
         )
     return (
-        "Network saved. The Pi will switch off YUTA-Setup and join this Wi-Fi; "
-        "this page will disconnect. Reconnect your phone to the selected network."
+        "Network settings saved. The Pi is switching to this Wi-Fi; this page may disconnect. "
+        "Reconnect your phone to the selected network and check the connection status at the top."
     )
 
 
@@ -105,6 +112,49 @@ def activate_site_wifi():
         print("Could not activate saved site Wi-Fi; the YUTA-Setup hotspot remains available.")
 
 
+def get_network_status():
+    try:
+        result = subprocess.run(
+            ["nmcli", "-g", "NAME", "connection", "show", "--active"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError("Could not read the Pi's active network connection") from error
+
+    active_connections = set(result.stdout.splitlines())
+    if "YUTA-Setup" in active_connections:
+        network_mode = "setup_hotspot"
+    elif "YUTA-Site" in active_connections:
+        network_mode = "site_wifi"
+    elif active_connections:
+        network_mode = "other"
+    else:
+        network_mode = "disconnected"
+
+    firebase_host = urlsplit(FIREBASE_DATABASE_URL).hostname
+    if not firebase_host:
+        raise RuntimeError("Firebase database URL does not contain a valid host")
+
+    firebase_reachable = False
+    try:
+        with socket.create_connection((firebase_host, 443), timeout=3) as connection:
+            with ssl.create_default_context().wrap_socket(
+                connection,
+                server_hostname=firebase_host,
+            ):
+                firebase_reachable = True
+    except OSError:
+        pass
+
+    return {
+        "networkMode": network_mode,
+        "firebaseReachable": firebase_reachable,
+    }
+
+
 CAMERA_PREVIEW_PAGE = b"""<!doctype html>
 <html lang="en">
 <head>
@@ -124,6 +174,14 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
     .subtitle { color: #57534e; font-size: .85rem; margin: .35rem 0 0; }
     .preview-card, details { border: 2px solid #e2d8cd; background: #f8f5ee; box-shadow: 0 2px 6px #1c19170d; }
     .preview-card { padding: clamp(.85rem, 2.5vw, 1.5rem); }
+    .connection-card { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; margin-bottom: 1.25rem; padding: 1rem; border: 2px solid #e2d8cd; background: #f8f5ee; }
+    .connection-item { display: grid; gap: .35rem; min-width: 0; }
+    .connection-label { color: #57534e; font-size: .62rem; font-weight: 900; letter-spacing: .14em; text-transform: uppercase; }
+    .connection-value { color: #1c1917; font-size: .78rem; font-weight: 900; }
+    .connection-value.online { color: #065f46; }
+    .connection-value.offline { color: #991b1b; }
+    .connection-help { grid-column: 1 / -1; margin: 0; color: #57534e; font-size: .72rem; line-height: 1.5; }
+    .connection-refresh { grid-column: 1 / -1; justify-self: start; min-height: 2.25rem; }
     .preview-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .85rem; }
     .section-label { color: #57534e; font-size: .65rem; font-weight: 800; letter-spacing: .18em; text-transform: uppercase; }
     .status { display: inline-flex; align-items: center; gap: .45rem; min-height: 1.8rem; padding: .25rem .65rem; border: 1px solid #a7f3d0; background: #d1fae5; color: #065f46; font-size: .68rem; font-weight: 900; letter-spacing: .1em; }
@@ -156,7 +214,7 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
     .manual-toggle { display: flex; align-items: center; gap: .55rem; }
     .manual-toggle input { flex: 0 0 auto; }
     [hidden] { display: none !important; }
-    #network-status { min-height: 1.25rem; margin-top: .65rem; color: #57534e; font-size: .72rem; font-weight: 700; }
+    #wifi-action-status { min-height: 1.25rem; margin-top: .65rem; color: #57534e; font-size: .72rem; font-weight: 700; }
     @media (max-width: 520px) {
       main { padding: 1rem; }
       .page-header { gap: .75rem; }
@@ -178,6 +236,18 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
         <p class="subtitle">Live view and wireless setup for your tester.</p>
       </div>
     </header>
+    <section class="connection-card" aria-label="Pi network connection status">
+      <div class="connection-item">
+        <span class="connection-label">Pi Wi-Fi connection</span>
+        <strong id="network-mode" class="connection-value" role="status">Checking...</strong>
+      </div>
+      <div class="connection-item">
+        <span class="connection-label">Firebase server reachability</span>
+        <strong id="firebase-status" class="connection-value" role="status">Checking...</strong>
+      </div>
+      <p id="connection-help" class="connection-help">Checking the Pi's active Wi-Fi and cloud connection.</p>
+      <button type="button" class="connection-refresh" id="refresh-network">CHECK CONNECTION</button>
+    </section>
     <section class="preview-card" aria-label="Live camera preview">
       <div class="preview-heading">
         <span class="section-label">Camera feed</span>
@@ -203,7 +273,7 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
         <label>Wi-Fi password<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="63" required></label>
         <button type="submit">CONNECT TO NETWORK</button>
       </form>
-      <div id="network-status" role="status"></div>
+      <div id="wifi-action-status" role="status"></div>
     </details>
   </main>
   <script>
@@ -213,8 +283,12 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
     const manualNetwork = document.getElementById('manual-network');
     const manualSsid = document.getElementById('manual-ssid');
     const manualSsidLabel = document.getElementById('manual-ssid-label');
-    const networkStatus = document.getElementById('network-status');
+    const networkStatus = document.getElementById('wifi-action-status');
     const scanButton = document.getElementById('scan-networks');
+    const networkMode = document.getElementById('network-mode');
+    const firebaseStatus = document.getElementById('firebase-status');
+    const connectionHelp = document.getElementById('connection-help');
+    const refreshNetworkButton = document.getElementById('refresh-network');
     camera.onload = () => {
       status.classList.remove('error');
       status.textContent = 'LIVE';
@@ -223,6 +297,59 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
       status.classList.add('error');
       status.textContent = 'Camera unavailable';
     };
+    const refreshNetworkStatus = async () => {
+      refreshNetworkButton.disabled = true;
+      try {
+        const response = await fetch('/api/network-status', { cache: 'no-store' });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Unable to check network status.');
+
+        const networkLabels = {
+          setup_hotspot: 'YUTA-Setup hotspot',
+          site_wifi: 'Site Wi-Fi joined',
+          other: 'Other network',
+          disconnected: 'No network connection'
+        };
+        networkMode.textContent = networkLabels[result.networkMode] || 'Unknown';
+        networkMode.className = 'connection-value ' +
+          (result.networkMode === 'site_wifi' || result.networkMode === 'other'
+            ? 'online'
+            : 'offline');
+        firebaseStatus.textContent = result.firebaseReachable
+          ? 'Reachable'
+          : 'Not reachable';
+        firebaseStatus.className = 'connection-value ' +
+          (result.firebaseReachable ? 'online' : 'offline');
+
+        if (result.networkMode === 'setup_hotspot') {
+          connectionHelp.textContent =
+            'YUTA-Setup connects your phone to the Pi. It is not the site Wi-Fi; use the setup form below to join a network.';
+        } else if (result.networkMode === 'site_wifi' && result.firebaseReachable) {
+          connectionHelp.textContent =
+            'The Pi joined site Wi-Fi and can reach the Firebase server. Authentication and database rules are checked separately during sync.';
+        } else if (result.networkMode === 'site_wifi') {
+          connectionHelp.textContent =
+            'The Pi joined the saved site Wi-Fi, but Firebase is not reachable yet. Check internet access, then this status will refresh.';
+        } else if (result.firebaseReachable) {
+          connectionHelp.textContent =
+            'The Pi can reach the Firebase server through its current network. Authentication and database rules are checked separately during sync.';
+        } else {
+          connectionHelp.textContent =
+            'The Pi cannot reach Firebase. Test results remain queued locally and will sync when connectivity returns.';
+        }
+      } catch (error) {
+        networkMode.textContent = 'Status unavailable';
+        networkMode.className = 'connection-value offline';
+        firebaseStatus.textContent = 'Not confirmed';
+        firebaseStatus.className = 'connection-value offline';
+        connectionHelp.textContent = error.message || 'Unable to check the Pi network.';
+      } finally {
+        refreshNetworkButton.disabled = false;
+      }
+    };
+    refreshNetworkButton.addEventListener('click', refreshNetworkStatus);
+    refreshNetworkStatus();
+    window.setInterval(refreshNetworkStatus, 15000);
     const scanNetworks = async () => {
       scanButton.disabled = true;
       networkStatus.textContent = 'Scanning nearby Wi-Fi networks...';
@@ -334,6 +461,15 @@ class CameraPreviewServer:
                         self._send_json(502, {"error": str(error)})
                     else:
                         self._send_json(200, {"networks": networks})
+                    return
+
+                if self.path == "/api/network-status":
+                    try:
+                        status = get_network_status()
+                    except RuntimeError as error:
+                        self._send_json(503, {"error": str(error)})
+                    else:
+                        self._send_json(200, status)
                     return
 
                 if self.path != "/stream.mjpg":

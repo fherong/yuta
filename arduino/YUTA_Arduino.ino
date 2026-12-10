@@ -5,6 +5,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
+#include <avr/pgmspace.h>
 
 // =====================================================
 // Y.U.T.A. - ARDUINO MEGA 2560
@@ -108,6 +109,24 @@ void showMessage(
 
   lcd.setCursor(0, 3);
   lcd.print(line4.substring(0, 20));
+}
+
+void showFlashMessage(
+  const __FlashStringHelper* line1,
+  const __FlashStringHelper* line2 = nullptr,
+  const __FlashStringHelper* line3 = nullptr,
+  const __FlashStringHelper* line4 = nullptr
+) {
+  lcd.clear();
+
+  lcd.setCursor(0, 0);
+  if (line1) lcd.print(line1);
+  lcd.setCursor(0, 1);
+  if (line2) lcd.print(line2);
+  lcd.setCursor(0, 2);
+  if (line3) lcd.print(line3);
+  lcd.setCursor(0, 3);
+  if (line4) lcd.print(line4);
 }
 
 // =====================================================
@@ -596,6 +615,76 @@ bool loginOperator() {
   }
 
   return false;
+}
+
+bool waitForShutdownResponse() {
+  unsigned long startTime = millis();
+  char buffer[sizeof("SHUTDOWN|STARTING")];
+  int index = 0;
+
+  while (millis() - startTime < 5000) {
+    while (Serial.available()) {
+      char character = Serial.read();
+      if (character == '\n' || character == '\r') {
+        if (index == 0) continue;
+        buffer[index] = '\0';
+        index = 0;
+        if (strcmp_P(buffer, PSTR("SHUTDOWN|STARTING")) == 0) return true;
+        if (strcmp_P(buffer, PSTR("SHUTDOWN|ERROR")) == 0) return false;
+      } else if (index < sizeof(buffer) - 1) {
+        buffer[index++] = character;
+      }
+    }
+  }
+
+  return false;
+}
+
+void requestPiShutdown() {
+  showFlashMessage(
+    F("SHUT DOWN PI?"),
+    F("# = YES"),
+    F("* or D = CANCEL"),
+    F("Choose carefully")
+  );
+
+  while (true) {
+    char key = keypad.getKey();
+    if (key == '*' || key == 'D') {
+      showFlashMessage(F("SHUTDOWN CANCELLED"));
+      delay(1000);
+      return;
+    }
+    if (key != '#') continue;
+
+    showFlashMessage(F("REQUESTING SHUTDOWN"), F("Please wait..."));
+    Serial.println("SHUTDOWN");
+
+    if (!waitForShutdownResponse()) {
+      showFlashMessage(
+        F("SHUTDOWN FAILED"),
+        F("Check Pi gateway"),
+        F("Try again later")
+      );
+      delay(2500);
+      return;
+    }
+
+    showFlashMessage(
+      F("PI SHUTTING DOWN"),
+      F("Wait 30 seconds"),
+      F("Then disconnect power"),
+      F("Do not unplug early")
+    );
+    delay(30000);
+    showFlashMessage(
+      F("SHUTDOWN REQUESTED"),
+      F("Pi should be off"),
+      F("Power may now be"),
+      F("disconnected")
+    );
+    while (true) delay(1000);
+  }
 }
 
 // =====================================================
@@ -1223,11 +1312,11 @@ void setup() {
 void loop() {
   if (!operatorLoggedIn) {
     if (!readyScreenShown) {
-      showMessage(
-        "LOGIN REQUIRED",
-        "A = Login",
-        "No tests allowed",
-        "without operator"
+      showFlashMessage(
+        F("LOGIN REQUIRED"),
+        F("A = Login"),
+        F("B = Shut down Pi"),
+        F("No tests without login")
       );
       readyScreenShown = true;
     }
@@ -1236,17 +1325,20 @@ void loop() {
     if (loginKey == 'A' || loginKey == 'D') {
       readyScreenShown = false;
       loginOperator();
+    } else if (loginKey == 'B') {
+      readyScreenShown = false;
+      requestPiShutdown();
     }
     return;
   }
 
   if (motorCount == 0) {
     if (!readyScreenShown) {
-      showMessage(
-        "NO MOTORS FOUND",
-        "Check Pi connection",
-        "D = Retry motor list",
-        "C = Change user"
+      showFlashMessage(
+        F("NO MOTORS FOUND"),
+        F("Check Pi connection"),
+        F("D=Retry list B=OFF"),
+        F("C = Change user")
       );
 
       readyScreenShown = true;
@@ -1262,6 +1354,9 @@ void loop() {
       operatorLoggedIn = false;
       readyScreenShown = false;
       loginOperator();
+    } else if (key == 'B') {
+      readyScreenShown = false;
+      requestPiShutdown();
     }
 
     return;
@@ -1272,7 +1367,7 @@ void loop() {
       "Y.U.T.A. READY",
       "User: " + String(operatorName).substring(0, 14),
       "A=START D=MOTORS",
-      "C=CHANGE USER"
+      "B=SHUTDOWN C=USER"
     );
 
     readyScreenShown = true;
@@ -1292,5 +1387,8 @@ void loop() {
     operatorLoggedIn = false;
     readyScreenShown = false;
     loginOperator();
+  } else if (key == 'B') {
+    readyScreenShown = false;
+    requestPiShutdown();
   }
 }

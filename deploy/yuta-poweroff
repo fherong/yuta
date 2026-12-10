@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+
+[ "$(id -u)" -eq 0 ] || exit 1
+
+case "${1-}" in
+  --check)
+    [ "$#" -eq 1 ]
+    ;;
+  --poweroff)
+    [ "$#" -eq 1 ]
+    exec /usr/bin/systemctl poweroff
+    ;;
+  *)
+    exit 2
+    ;;
+esac

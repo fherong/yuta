@@ -1,12 +1,13 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 
 import requests
 
 from gatewayy import (
     FIREBASE_DATABASE_URL,
+    SHUTDOWN_HELPER_PATH,
     TelemetryQueue,
     authenticate_employee,
     build_log_record,
@@ -16,10 +17,55 @@ from gatewayy import (
     send_ack,
     send_employee_list,
     send_motor_list,
+    request_pi_shutdown,
 )
 
 
 class EmployeeProtocolTests(unittest.TestCase):
+    def test_shutdown_requires_helper_check_then_invokes_fixed_poweroff_action(self):
+        arduino = Mock()
+        with patch(
+            "gatewayy.subprocess.run",
+            side_effect=[
+                Mock(returncode=0, stdout="", stderr=""),
+                Mock(returncode=0, stdout="", stderr=""),
+            ],
+        ) as run, patch("gatewayy.time.sleep") as sleep:
+            self.assertTrue(request_pi_shutdown(arduino))
+
+        self.assertEqual(
+            run.call_args_list,
+            [
+                call(
+                    ["sudo", "-n", SHUTDOWN_HELPER_PATH, "--check"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                ),
+                call(
+                    ["sudo", "-n", SHUTDOWN_HELPER_PATH, "--poweroff"],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=True,
+                ),
+            ],
+        )
+        arduino.write.assert_called_once_with(b"SHUTDOWN|STARTING\n")
+        sleep.assert_called_once_with(1)
+
+    def test_shutdown_reports_missing_privilege_helper_to_keypad(self):
+        arduino = Mock()
+        with patch(
+            "gatewayy.subprocess.run",
+            return_value=Mock(returncode=1, stdout="", stderr="not authorized"),
+        ), patch("gatewayy.time.sleep") as sleep:
+            self.assertFalse(request_pi_shutdown(arduino))
+
+        arduino.write.assert_called_once_with(b"SHUTDOWN|ERROR\n")
+        sleep.assert_not_called()
+
     def test_lists_only_pinned_employee_accounts_in_name_order(self):
         users = {
             "EMP-2026-081": {

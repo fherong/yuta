@@ -7,7 +7,12 @@ from types import SimpleNamespace
 from urllib.request import Request, urlopen
 from unittest.mock import Mock, patch
 
-from camera_preview import CameraPreviewServer, configure_site_wifi, scan_site_wifi
+from camera_preview import (
+    CameraPreviewServer,
+    configure_site_wifi,
+    get_network_status,
+    scan_site_wifi,
+)
 from gateway import (
     OCR_FIELDS,
     _save_record,
@@ -102,6 +107,8 @@ class OCRReadingTests(unittest.TestCase):
             self.assertIn("Set up site Wi-Fi", page)
             self.assertIn('id="network-select"', page)
             self.assertIn('id="scan-networks"', page)
+            self.assertIn('id="network-mode"', page)
+            self.assertIn('id="firebase-status"', page)
 
             with urlopen(f"{base_url}/stream.mjpg", timeout=2) as response:
                 self.assertIn("multipart/x-mixed-replace", response.headers["Content-Type"])
@@ -113,6 +120,59 @@ class OCRReadingTests(unittest.TestCase):
             self.assertEqual(frame_bytes, b"test-jpeg-frame")
         finally:
             server.close()
+
+    def test_network_status_api_reports_pi_and_firebase_connection_states(self):
+        status = {
+            "networkMode": "site_wifi",
+            "firebaseReachable": True,
+        }
+        server = CameraPreviewServer("127.0.0.1", 0)
+        server.start()
+
+        try:
+            with patch("camera_preview.get_network_status", return_value=status):
+                with urlopen(
+                    f"http://127.0.0.1:{server.address[1]}/api/network-status",
+                    timeout=2,
+                ) as response:
+                    payload = json.loads(response.read())
+
+            self.assertEqual(payload, status)
+        finally:
+            server.close()
+
+    def test_network_status_detects_hotspot_and_firebase_tls_connectivity(self):
+        with patch(
+            "camera_preview.subprocess.run",
+            return_value=SimpleNamespace(stdout="YUTA-Setup\n"),
+        ), patch(
+            "camera_preview.socket.create_connection",
+        ) as create_connection, patch(
+            "camera_preview.ssl.create_default_context",
+        ) as create_context:
+            create_context.return_value.wrap_socket.return_value.__enter__.return_value = Mock()
+            status = get_network_status()
+
+        self.assertEqual(
+            status,
+            {"networkMode": "setup_hotspot", "firebaseReachable": True},
+        )
+        create_connection.assert_called_once()
+
+    def test_network_status_reports_firebase_offline_when_tls_connection_fails(self):
+        with patch(
+            "camera_preview.subprocess.run",
+            return_value=SimpleNamespace(stdout="YUTA-Site\n"),
+        ), patch(
+            "camera_preview.socket.create_connection",
+            side_effect=OSError("network unavailable"),
+        ):
+            status = get_network_status()
+
+        self.assertEqual(
+            status,
+            {"networkMode": "site_wifi", "firebaseReachable": False},
+        )
 
     def test_wifi_setup_endpoint_rejects_non_hotspot_clients(self):
         server = CameraPreviewServer("127.0.0.1", 0)
@@ -151,8 +211,8 @@ class OCRReadingTests(unittest.TestCase):
                 "password123",
             )
 
-        self.assertIn("switch off YUTA-Setup", message)
-        self.assertIn("this page will disconnect", message)
+        self.assertIn("switching to this Wi-Fi", message)
+        self.assertIn("check the connection status", message)
         self.assertEqual(
             run.call_args.args[0],
             ["sudo", "-n", "/usr/local/sbin/yuta-configure-wifi"],
