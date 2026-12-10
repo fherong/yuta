@@ -8,6 +8,7 @@ import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import urlsplit
 
 
@@ -649,11 +650,20 @@ class CameraFrameBuffer:
 
 
 class CameraPreviewServer:
-    def __init__(self, host="0.0.0.0", port=8080, frame_buffer=None):
+    def __init__(self, host="0.0.0.0", port=8080, frame_buffer=None, region_path=None):
         self.frame_buffer = frame_buffer or CameraFrameBuffer()
         frame_source = self.frame_buffer
         self._ocr_region = None
         self._ocr_region_lock = threading.Lock()
+        self._ocr_region_path = (
+            Path(os.path.expanduser(region_path)) if region_path else None
+        )
+        if self._ocr_region_path is not None:
+            try:
+                stored_region = json.loads(self._ocr_region_path.read_text())
+                self._ocr_region = validate_ocr_region(stored_region)
+            except (OSError, json.JSONDecodeError, ValueError):
+                self._ocr_region = None
         self._ocr_status = {
             "phase": "waiting",
             "message": "Waiting for capture",
@@ -751,6 +761,8 @@ class CameraPreviewServer:
                         self._send_json(403, {"error": str(error)})
                     except (ValueError, json.JSONDecodeError) as error:
                         self._send_json(400, {"error": str(error)})
+                    except OSError as error:
+                        self._send_json(500, {"error": f"Unable to save OCR box: {error}"})
                     else:
                         self._send_json(200, {"region": region})
                     return
@@ -821,6 +833,19 @@ class CameraPreviewServer:
     def set_ocr_region(self, region):
         validated = validate_ocr_region(region)
         with self._ocr_region_lock:
+            if self._ocr_region_path is not None:
+                if validated is None:
+                    try:
+                        self._ocr_region_path.unlink()
+                    except FileNotFoundError:
+                        pass
+                else:
+                    self._ocr_region_path.parent.mkdir(parents=True, exist_ok=True)
+                    temporary_path = self._ocr_region_path.with_suffix(
+                        self._ocr_region_path.suffix + ".tmp"
+                    )
+                    temporary_path.write_text(json.dumps(validated))
+                    os.replace(temporary_path, self._ocr_region_path)
             self._ocr_region = validated
             return dict(validated) if validated else None
 

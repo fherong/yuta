@@ -18,6 +18,10 @@ SERIAL_PORT = gatewayy.SERIAL_PORT
 BAUD_RATE = gatewayy.BAUD_RATE
 CAMERA_WEB_HOST = os.getenv("CAMERA_WEB_HOST", "0.0.0.0")
 CAMERA_WEB_PORT = int(os.getenv("CAMERA_WEB_PORT", "8080"))
+OCR_REGION_PATH = os.getenv(
+    "YUTA_OCR_REGION_PATH",
+    os.path.expanduser("~/.local/share/yuta-gateway/ocr-region.json"),
+)
 OCR_TEST_SECONDS = 60
 OCR_TESSERACT_TIMEOUT_SECONDS = 4.0
 OCR_SAMPLE_INTERVAL = 0.5
@@ -1179,7 +1183,11 @@ def main():
     camera = open_camera(cv2)
     preview_server = None
     try:
-        preview_server = CameraPreviewServer(CAMERA_WEB_HOST, CAMERA_WEB_PORT)
+        preview_server = CameraPreviewServer(
+            CAMERA_WEB_HOST,
+            CAMERA_WEB_PORT,
+            region_path=OCR_REGION_PATH,
+        )
         preview_server.start()
 
         def show_camera_frame(frame):
