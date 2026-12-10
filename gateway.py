@@ -149,6 +149,54 @@ def parse_ut501a_reading(text):
     return value / 1000 if unit == "M" else value
 
 
+def _ocr_digit_signature(text):
+    numbers = OCR_NUMBER_PATTERN.findall(text.replace(",", "."))
+    if len(numbers) != 1:
+        return None
+    units = OCR_UNIT_PATTERN.findall(text)
+    if len(units) > 1:
+        return None
+    return (
+        numbers[0].replace(".", ""),
+        units[0].upper() if units else DEFAULT_OCR_UNIT,
+    )
+
+
+def _ocr_has_decimal(text):
+    numbers = OCR_NUMBER_PATTERN.findall(text.replace(",", "."))
+    return len(numbers) == 1 and "." in numbers[0]
+
+
+def _ocr_needs_decimal_retry(text):
+    numbers = OCR_NUMBER_PATTERN.findall(text.replace(",", "."))
+    if len(numbers) != 1 or "." in numbers[0]:
+        return False
+    units = OCR_UNIT_PATTERN.findall(text)
+    digit_count = sum(character.isdigit() for character in numbers[0])
+    return not units or digit_count >= 3
+
+
+def _reconcile_ocr_readings(rapid_reading, tesseract_reading):
+    if not rapid_reading:
+        return tesseract_reading
+    if not tesseract_reading:
+        return rapid_reading
+
+    rapid_value = parse_ut501a_reading(rapid_reading)
+    tesseract_value = parse_ut501a_reading(tesseract_reading)
+    tolerance = max(0.0001, abs(rapid_value) * OCR_STABILITY_TOLERANCE)
+    same_number = _ocr_digit_signature(rapid_reading) == _ocr_digit_signature(
+        tesseract_reading
+    )
+    values_agree = abs(rapid_value - tesseract_value) <= tolerance
+
+    if same_number or values_agree:
+        if _ocr_has_decimal(tesseract_reading) and not _ocr_has_decimal(rapid_reading):
+            return tesseract_reading
+        return rapid_reading
+    return None
+
+
 def _read_primary_display_reading(ocr_data):
     if not isinstance(ocr_data, str):
         return None
@@ -369,6 +417,7 @@ def read_ut501a_frame(
     )
     thresholded = enlarged.point(lambda pixel: 255 if pixel > 120 else 0)
     ocr_diagnostics = []
+    rapid_reading = None
     if rapidocr_engine is not None:
         try:
             import numpy
@@ -388,7 +437,41 @@ def read_ut501a_frame(
                 except ValueError:
                     pass
                 else:
-                    return rapid_reading
+                    if _ocr_has_decimal(rapid_reading):
+                        return rapid_reading
+                    first_rapid_reading = rapid_reading
+                    if not _ocr_needs_decimal_retry(first_rapid_reading):
+                        return first_rapid_reading
+                    # Decimal points can disappear at the camera's native
+                    # resolution. Re-read a larger version before accepting
+                    # an integer-looking token.
+                    try:
+                        enlarged_rapid_result = rapidocr_engine(
+                            numpy.asarray(enlarged.convert("RGB"))
+                        )
+                    except Exception as error:
+                        ocr_diagnostics.append(f"RapidOCR enlarged error={error}")
+                    else:
+                        enlarged_rapid_reading = _read_rapidocr_display_reading(
+                            enlarged_rapid_result
+                        )
+                        if enlarged_rapid_reading:
+                            try:
+                                parse_ut501a_reading(enlarged_rapid_reading)
+                            except (MeterReadingStatusError, ValueError):
+                                pass
+                            else:
+                                if (
+                                    _ocr_has_decimal(enlarged_rapid_reading)
+                                    and _ocr_digit_signature(enlarged_rapid_reading)
+                                    == _ocr_digit_signature(first_rapid_reading)
+                                ):
+                                    return enlarged_rapid_reading
+                                ocr_diagnostics.append(
+                                    f"RapidOCR enlarged={enlarged_rapid_reading}"
+                                )
+                    if rapid_reading is None:
+                        rapid_reading = first_rapid_reading
 
             rapid_output = (
                 rapidocr_result[0]
@@ -429,7 +512,15 @@ def read_ut501a_frame(
 
     display_reading = _read_primary_display_reading(ocr_data)
     if display_reading:
-        return display_reading
+        reconciled_reading = _reconcile_ocr_readings(
+            rapid_reading,
+            display_reading,
+        )
+        if reconciled_reading:
+            return reconciled_reading
+        ocr_diagnostics.append(
+            f"OCR disagreement: RapidOCR={rapid_reading}; Tesseract={display_reading}"
+        )
 
     if isinstance(ocr_data, str):
         data_words = [
@@ -493,7 +584,21 @@ def read_ut501a_frame(
             elif len(cluster) == len(best_cluster) and cluster != best_cluster:
                 tied_clusters = True
         if best_cluster and not tied_clusters:
-            return best_cluster[-1][1]
+            tesseract_reading = best_cluster[-1][1]
+            reconciled_reading = _reconcile_ocr_readings(
+                rapid_reading,
+                tesseract_reading,
+            )
+            if reconciled_reading:
+                return reconciled_reading
+            ocr_diagnostics.append(
+                f"OCR disagreement: RapidOCR={rapid_reading}; "
+                f"Tesseract={tesseract_reading}"
+            )
+
+    if rapid_reading:
+        if not any("OCR disagreement:" in item for item in ocr_diagnostics):
+            return rapid_reading
 
     if ocr_diagnostics:
         return "RAW OCR: " + " | ".join(ocr_diagnostics)[:400]
