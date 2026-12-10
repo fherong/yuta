@@ -1,5 +1,6 @@
 import ipaddress
 import json
+import math
 import os
 import socket
 import ssl
@@ -16,6 +17,40 @@ FIREBASE_DATABASE_URL = os.getenv(
     "FIREBASE_DATABASE_URL",
     "https://yuta-db-default-rtdb.asia-southeast1.firebasedatabase.app",
 ).rstrip("/")
+OCR_REGION_FIELDS = {"x", "y", "width", "height"}
+
+
+def validate_ocr_region(region):
+    if region is None:
+        return None
+    if not isinstance(region, dict) or set(region) != OCR_REGION_FIELDS:
+        raise ValueError("OCR region must contain x, y, width, and height")
+
+    coordinates = {}
+    for field in OCR_REGION_FIELDS:
+        value = region[field]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("OCR region coordinates must be numbers")
+        try:
+            numeric_value = float(value)
+        except OverflowError as error:
+            raise ValueError("OCR region coordinates must be finite") from error
+        if not math.isfinite(numeric_value):
+            raise ValueError("OCR region coordinates must be finite")
+        coordinates[field] = numeric_value
+
+    x, y = coordinates["x"], coordinates["y"]
+    width, height = coordinates["width"], coordinates["height"]
+    if (
+        x < 0
+        or y < 0
+        or width <= 0
+        or height <= 0
+        or x + width > 1
+        or y + height > 1
+    ):
+        raise ValueError("OCR region must fit inside the camera frame")
+    return coordinates
 
 
 def configure_site_wifi(client_address, ssid, password):
@@ -188,8 +223,21 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
     .status::before { content: ""; width: .45rem; height: .45rem; border-radius: 50%; background: #059669; }
     .status.error { border-color: #fecaca; background: #fee2e2; color: #991b1b; }
     .status.error::before { background: #dc2626; }
-    .frame { position: relative; overflow: hidden; background: #1c1917; border: 2px solid #cbd5e1; }
-    img { display: block; width: 100%; height: auto; max-height: 68vh; min-height: 200px; object-fit: contain; }
+    .frame { overflow: hidden; background: #1c1917; border: 2px solid #cbd5e1; }
+    .frame-image { position: relative; width: 100%; touch-action: none; user-select: none; }
+    .frame-image img { display: block; width: 100%; height: auto; max-height: 68vh; object-fit: contain; pointer-events: none; }
+    .ocr-region-box { position: absolute; z-index: 1; border: 3px solid #a3e635; background: #a3e63526; box-shadow: 0 0 0 9999px #00000055; pointer-events: none; }
+    .ocr-monitor { position: absolute; z-index: 2; top: .65rem; right: .65rem; max-width: min(80%, 19rem); padding: .55rem .7rem; border: 2px solid #a8a29e; background: #1c1917eF; color: #fbf9f5; box-shadow: 0 2px 6px #0008; pointer-events: none; }
+    .ocr-monitor-label { display: block; margin-bottom: .2rem; color: #d6d3d1; font-size: .58rem; font-weight: 900; letter-spacing: .14em; }
+    #ocr-monitor-message { display: block; overflow-wrap: anywhere; font-size: .75rem; font-weight: 800; line-height: 1.35; }
+    .ocr-monitor[data-phase="captured"] { border-color: #86efac; }
+    .ocr-monitor[data-phase="candidate"] { border-color: #fde047; }
+    .ocr-monitor[data-phase="failed"], .ocr-monitor[data-phase="unreadable"] { border-color: #fca5a5; }
+    .ocr-region-controls { display: grid; gap: .65rem; margin-top: .9rem; }
+    .ocr-region-help, #ocr-region-status { margin: 0; color: #57534e; font-size: .75rem; line-height: 1.5; }
+    .ocr-region-actions { display: flex; flex-wrap: wrap; gap: .65rem; }
+    .ocr-region-actions button { min-height: 2.4rem; }
+    .ocr-region-actions .secondary-button { background: #ede5d8; color: #1c1917; }
     details { margin-top: 1.25rem; padding: 1rem clamp(.85rem, 2.5vw, 1.5rem); }
     summary { cursor: pointer; color: #1c1917; font-size: .8rem; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; }
     details > p { max-width: 48rem; margin: .75rem 0; color: #57534e; font-size: .78rem; line-height: 1.5; }
@@ -217,7 +265,7 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
       .network-row { align-items: stretch; }
       .network-row label { min-width: 0; }
       .secondary-button { min-width: 4.5rem; }
-      img { min-height: 180px; }
+      .ocr-region-actions button { flex: 1 1 9rem; }
     }
   </style>
 </head>
@@ -228,7 +276,7 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
       <div>
         <p class="eyebrow">Y.U.T.A. Telemetry System</p>
         <h1>Camera Preview</h1>
-        <p class="subtitle">Live view and wireless setup for your tester. OCR searches the full frame automatically.</p>
+        <p class="subtitle">Live view and wireless setup for your tester. Select the meter display to focus OCR.</p>
       </div>
     </header>
     <section class="connection-card" aria-label="Pi network connection status">
@@ -249,7 +297,22 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
         <div id="status" class="status" role="status">Connecting...</div>
       </div>
       <div class="frame">
-        <img id="camera" src="/stream.mjpg" alt="Live camera feed">
+        <div class="frame-image" id="frame-image">
+          <img id="camera" src="/stream.mjpg" alt="Live camera feed">
+          <div id="ocr-region-box" class="ocr-region-box" hidden></div>
+          <div id="ocr-monitor" class="ocr-monitor" data-phase="waiting" role="status" aria-live="polite">
+            <span class="ocr-monitor-label">OCR MONITOR</span>
+            <strong id="ocr-monitor-message">Waiting for capture</strong>
+          </div>
+        </div>
+      </div>
+      <div class="ocr-region-controls">
+        <p class="ocr-region-help">Drag a box around the large reading and its M/G unit. OCR will read only inside the box. The live video remains unchanged.</p>
+        <div class="ocr-region-actions">
+          <button type="button" id="apply-ocr-region">APPLY OCR BOX</button>
+          <button type="button" class="secondary-button" id="clear-ocr-region">USE FULL FRAME</button>
+        </div>
+        <p id="ocr-region-status" role="status" aria-live="polite">Draw a box around the main meter reading.</p>
       </div>
     </section>
     <details>
@@ -281,6 +344,162 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
     const firebaseStatus = document.getElementById('firebase-status');
     const connectionHelp = document.getElementById('connection-help');
     const refreshNetworkButton = document.getElementById('refresh-network');
+    const frameImage = document.getElementById('frame-image');
+    const regionBox = document.getElementById('ocr-region-box');
+    const regionStatus = document.getElementById('ocr-region-status');
+    const applyRegionButton = document.getElementById('apply-ocr-region');
+    const clearRegionButton = document.getElementById('clear-ocr-region');
+    const ocrMonitor = document.getElementById('ocr-monitor');
+    const ocrMonitorMessage = document.getElementById('ocr-monitor-message');
+    let ocrRegion = null;
+    let dragStart = null;
+    let regionBeforeDrag = null;
+
+    const validRegion = (region) => region &&
+      ['x', 'y', 'width', 'height'].every((field) => Number.isFinite(region[field])) &&
+      region.x >= 0 && region.y >= 0 && region.width > 0 && region.height > 0 &&
+      region.x + region.width <= 1 && region.y + region.height <= 1;
+    const drawRegion = () => {
+      if (!validRegion(ocrRegion)) {
+        regionBox.hidden = true;
+        return;
+      }
+      regionBox.hidden = false;
+      regionBox.style.left = (ocrRegion.x * 100) + '%';
+      regionBox.style.top = (ocrRegion.y * 100) + '%';
+      regionBox.style.width = (ocrRegion.width * 100) + '%';
+      regionBox.style.height = (ocrRegion.height * 100) + '%';
+    };
+    const postRegion = async (region) => {
+      const response = await fetch('/api/ocr-region', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ region })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Unable to save the OCR box.');
+      return result.region;
+    };
+    const restoreRegion = async () => {
+      try {
+        const saved = localStorage.getItem('yuta-ocr-region');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (validRegion(parsed)) {
+            ocrRegion = await postRegion(parsed);
+            drawRegion();
+            regionStatus.textContent = 'Saved OCR box restored. Include the full reading and M/G unit.';
+            return;
+          }
+          localStorage.removeItem('yuta-ocr-region');
+        }
+        const response = await fetch('/api/ocr-region', { cache: 'no-store' });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Unable to load the OCR box.');
+        ocrRegion = result.region;
+        drawRegion();
+        if (validRegion(ocrRegion)) {
+          regionStatus.textContent = 'OCR box loaded. Include the full reading and M/G unit.';
+        }
+      } catch (error) {
+        regionStatus.textContent = error.message || 'Unable to load the OCR box.';
+      }
+    };
+    const pointInFrame = (event) => {
+      const bounds = frameImage.getBoundingClientRect();
+      return {
+        x: Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)),
+        y: Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height))
+      };
+    };
+    frameImage.addEventListener('pointerdown', (event) => {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      regionBeforeDrag = validRegion(ocrRegion) ? { ...ocrRegion } : null;
+      dragStart = pointInFrame(event);
+      ocrRegion = { x: dragStart.x, y: dragStart.y, width: 0, height: 0 };
+      frameImage.setPointerCapture(event.pointerId);
+      drawRegion();
+      regionStatus.textContent = 'Drag to include the complete large reading and its M/G unit.';
+    });
+    frameImage.addEventListener('pointermove', (event) => {
+      if (!dragStart) return;
+      const point = pointInFrame(event);
+      ocrRegion = {
+        x: Math.min(dragStart.x, point.x),
+        y: Math.min(dragStart.y, point.y),
+        width: Math.abs(point.x - dragStart.x),
+        height: Math.abs(point.y - dragStart.y)
+      };
+      drawRegion();
+    });
+    frameImage.addEventListener('pointerup', () => {
+      if (!dragStart) return;
+      dragStart = null;
+      regionBeforeDrag = null;
+      if (!validRegion(ocrRegion) || ocrRegion.width < 0.02 || ocrRegion.height < 0.02) {
+        ocrRegion = null;
+        drawRegion();
+        regionStatus.textContent = 'Box too small. Drag a larger box around the reading and unit.';
+        return;
+      }
+      regionStatus.textContent = 'Box selected. Tap APPLY OCR BOX to use it.';
+    });
+    frameImage.addEventListener('pointercancel', () => {
+      if (!dragStart) return;
+      dragStart = null;
+      ocrRegion = regionBeforeDrag;
+      regionBeforeDrag = null;
+      drawRegion();
+      regionStatus.textContent = 'Box selection cancelled.';
+    });
+    applyRegionButton.addEventListener('click', async () => {
+      if (!validRegion(ocrRegion)) {
+        regionStatus.textContent = 'Draw a box around the reading and M/G unit first.';
+        return;
+      }
+      applyRegionButton.disabled = true;
+      try {
+        ocrRegion = await postRegion(ocrRegion);
+        localStorage.setItem('yuta-ocr-region', JSON.stringify(ocrRegion));
+        drawRegion();
+        regionStatus.textContent = 'OCR box applied. Only this area will be analyzed.';
+      } catch (error) {
+        regionStatus.textContent = error.message || 'Unable to apply the OCR box.';
+      } finally {
+        applyRegionButton.disabled = false;
+      }
+    });
+    clearRegionButton.addEventListener('click', async () => {
+      clearRegionButton.disabled = true;
+      try {
+        await postRegion(null);
+        localStorage.removeItem('yuta-ocr-region');
+        ocrRegion = null;
+        drawRegion();
+        regionStatus.textContent = 'Using the full camera frame for OCR.';
+      } catch (error) {
+        regionStatus.textContent = error.message || 'Unable to clear the OCR box.';
+      } finally {
+        clearRegionButton.disabled = false;
+      }
+    });
+    restoreRegion();
+
+    const refreshOcrStatus = async () => {
+      try {
+        const response = await fetch('/api/ocr-status', { cache: 'no-store' });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'OCR status unavailable');
+        ocrMonitor.dataset.phase = result.phase;
+        ocrMonitorMessage.textContent = result.message;
+      } catch (_error) {
+        ocrMonitor.dataset.phase = 'unreadable';
+        ocrMonitorMessage.textContent = 'OCR status unavailable';
+      }
+    };
+    refreshOcrStatus();
+    window.setInterval(refreshOcrStatus, 500);
+
     camera.onload = () => {
       status.classList.remove('error');
       status.textContent = 'LIVE';
@@ -432,6 +651,15 @@ class CameraPreviewServer:
     def __init__(self, host="0.0.0.0", port=8080, frame_buffer=None):
         self.frame_buffer = frame_buffer or CameraFrameBuffer()
         frame_source = self.frame_buffer
+        self._ocr_region = None
+        self._ocr_region_lock = threading.Lock()
+        self._ocr_status = {
+            "phase": "waiting",
+            "message": "Waiting for capture",
+            "valueGOhm": None,
+        }
+        self._ocr_status_lock = threading.Lock()
+        preview_server = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
@@ -462,6 +690,14 @@ class CameraPreviewServer:
                         self._send_json(503, {"error": str(error)})
                     else:
                         self._send_json(200, status)
+                    return
+
+                if self.path == "/api/ocr-region":
+                    self._send_json(200, {"region": preview_server.get_ocr_region()})
+                    return
+
+                if self.path == "/api/ocr-status":
+                    self._send_json(200, preview_server.get_ocr_status())
                     return
 
                 if self.path != "/stream.mjpg":
@@ -495,6 +731,29 @@ class CameraPreviewServer:
                     return
 
             def do_POST(self):
+                if self.path == "/api/ocr-region":
+                    try:
+                        origin = self.headers.get("Origin")
+                        if origin and urlsplit(origin).netloc != self.headers.get("Host"):
+                            raise PermissionError("OCR settings must come from this page")
+                        content_type = self.headers.get("Content-Type", "").split(";", 1)[0]
+                        if content_type.strip().lower() != "application/json":
+                            raise ValueError("Expected JSON OCR settings")
+                        content_length = int(self.headers.get("Content-Length", "0"))
+                        if not 0 < content_length <= 1024:
+                            raise ValueError("Invalid request size")
+                        payload = json.loads(self.rfile.read(content_length))
+                        if not isinstance(payload, dict) or set(payload) != {"region"}:
+                            raise ValueError("Invalid OCR region settings")
+                        region = preview_server.set_ocr_region(payload["region"])
+                    except PermissionError as error:
+                        self._send_json(403, {"error": str(error)})
+                    except (ValueError, json.JSONDecodeError) as error:
+                        self._send_json(400, {"error": str(error)})
+                    else:
+                        self._send_json(200, {"region": region})
+                    return
+
                 if self.path != "/api/wifi":
                     self.send_error(404)
                     return
@@ -553,6 +812,28 @@ class CameraPreviewServer:
     @property
     def address(self):
         return self._server.server_address
+
+    def get_ocr_region(self):
+        with self._ocr_region_lock:
+            return dict(self._ocr_region) if self._ocr_region else None
+
+    def set_ocr_region(self, region):
+        validated = validate_ocr_region(region)
+        with self._ocr_region_lock:
+            self._ocr_region = validated
+            return dict(validated) if validated else None
+
+    def get_ocr_status(self):
+        with self._ocr_status_lock:
+            return dict(self._ocr_status)
+
+    def set_ocr_status(self, phase, message, value_gohm=None):
+        with self._ocr_status_lock:
+            self._ocr_status = {
+                "phase": phase,
+                "message": message,
+                "valueGOhm": value_gohm,
+            }
 
     def start(self):
         if self._thread is not None:

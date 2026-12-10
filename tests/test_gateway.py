@@ -12,6 +12,7 @@ from camera_preview import (
     configure_site_wifi,
     get_network_status,
     scan_site_wifi,
+    validate_ocr_region,
 )
 from gateway import (
     OCR_FIELDS,
@@ -103,9 +104,12 @@ class OCRReadingTests(unittest.TestCase):
             self.assertIn("Camera Preview", page)
             self.assertIn("#fbf9f5", page)
             self.assertIn("[hidden] { display: none !important; }", page)
-            self.assertIn("OCR searches the full frame automatically", page)
-            self.assertNotIn("ocr-box", page)
-            self.assertNotIn("unit-box", page)
+            self.assertIn("Select the meter display to focus OCR", page)
+            self.assertIn('id="ocr-region-box"', page)
+            self.assertIn('id="apply-ocr-region"', page)
+            self.assertIn("OCR will read only inside the box", page)
+            self.assertIn('id="ocr-monitor"', page)
+            self.assertIn("/api/ocr-status", page)
             self.assertIn("Set up site Wi-Fi", page)
             self.assertIn('id="network-select"', page)
             self.assertIn('id="scan-networks"', page)
@@ -120,6 +124,70 @@ class OCRReadingTests(unittest.TestCase):
                 self.assertEqual(response.readline(), b"\r\n")
                 frame_bytes = response.read(len(b"test-jpeg-frame"))
             self.assertEqual(frame_bytes, b"test-jpeg-frame")
+        finally:
+            server.close()
+
+    def test_ocr_region_api_validates_and_stores_a_selection(self):
+        server = CameraPreviewServer("127.0.0.1", 0)
+        server.start()
+
+        try:
+            base_url = f"http://127.0.0.1:{server.address[1]}"
+            with urlopen(f"{base_url}/api/ocr-region", timeout=2) as response:
+                self.assertIsNone(json.loads(response.read())["region"])
+
+            request = Request(
+                f"{base_url}/api/ocr-region",
+                data=json.dumps(
+                    {"region": {"x": 0.1, "y": 0.2, "width": 0.5, "height": 0.3}}
+                ).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urlopen(request, timeout=2) as response:
+                region = json.loads(response.read())["region"]
+
+            self.assertEqual(region, {"x": 0.1, "y": 0.2, "width": 0.5, "height": 0.3})
+            self.assertEqual(server.get_ocr_region(), region)
+
+            invalid_request = Request(
+                f"{base_url}/api/ocr-region",
+                data=json.dumps({"region": {"x": 0.8, "y": 0.2, "width": 0.5, "height": 0.3}}).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with self.assertRaises(HTTPError) as error:
+                urlopen(invalid_request, timeout=2)
+            self.assertEqual(error.exception.code, 400)
+        finally:
+            server.close()
+
+    def test_ocr_region_rejects_non_finite_coordinates(self):
+        with self.assertRaisesRegex(ValueError, "finite"):
+            validate_ocr_region(
+                {"x": float("nan"), "y": 0, "width": 0.5, "height": 0.5}
+            )
+
+    def test_ocr_status_api_reports_the_latest_candidate(self):
+        server = CameraPreviewServer("127.0.0.1", 0)
+        server.set_ocr_status("candidate", "Candidate (not saved): 25 G", 25)
+        server.start()
+
+        try:
+            with urlopen(
+                f"http://127.0.0.1:{server.address[1]}/api/ocr-status",
+                timeout=2,
+            ) as response:
+                status = json.loads(response.read())
+
+            self.assertEqual(
+                status,
+                {
+                    "phase": "candidate",
+                    "message": "Candidate (not saved): 25 G",
+                    "valueGOhm": 25,
+                },
+            )
         finally:
             server.close()
 
@@ -319,6 +387,50 @@ class OCRReadingTests(unittest.TestCase):
             "tessedit_char_whitelist=0123456789.,MGOLER",
             pytesseract.image_to_string.call_args_list[0].kwargs["config"],
         )
+
+    def test_reads_only_the_selected_meter_region(self):
+        class Frame:
+            shape = (100, 120)
+
+        class Image:
+            crop_box = None
+            resize_size = None
+
+            def convert(self, _mode):
+                return self
+
+            def crop(self, box):
+                self.crop_box = box
+                return self
+
+            def filter(self, _filter):
+                return self
+
+            def resize(self, size, _resample):
+                self.resize_size = size
+                return self
+
+            def point(self, _transform):
+                return self
+
+        image = Image()
+        pytesseract = Mock()
+        pytesseract.image_to_data.return_value = ""
+        pytesseract.image_to_string.return_value = "25 G"
+
+        with patch("PIL.Image.fromarray", return_value=image), patch(
+            "PIL.ImageOps.autocontrast",
+            side_effect=lambda value: value,
+        ):
+            text = read_ut501a_frame(
+                Frame(),
+                pytesseract,
+                {"x": 0.25, "y": 0.1, "width": 0.5, "height": 0.8},
+            )
+
+        self.assertEqual(parse_ut501a_reading(text), 25)
+        self.assertEqual(image.crop_box, (30, 10, 90, 90))
+        self.assertEqual(image.resize_size, (120, 160))
 
     def test_reads_a_value_and_unit_on_adjacent_ocr_lines(self):
         class Frame:
@@ -572,6 +684,7 @@ class OCRReadingTests(unittest.TestCase):
         clock = Clock()
         readings = iter(["1.0 G"] * 4 + ["2.0 G"] * 4)
         preview_frames = []
+        ocr_statuses = []
         value = capture_last_stable_reading(
             Camera(),
             lambda frame: next(readings),
@@ -581,10 +694,13 @@ class OCRReadingTests(unittest.TestCase):
             sleep=clock.sleep,
             preview_frame=preview_frames.append,
             ocr_executor=self.ImmediateExecutor(),
+            ocr_status_callback=lambda *status: ocr_statuses.append(status),
         )
 
         self.assertEqual(value, 2.0)
         self.assertGreater(len(preview_frames), 80)
+        self.assertEqual(ocr_statuses[0][0], "capturing")
+        self.assertIn(("captured", "Captured: 2 GΩ", 2.0), ocr_statuses)
 
     def test_capture_ignores_unreadable_frames_and_one_numeric_outlier(self):
         class Clock:

@@ -210,7 +210,7 @@ def _read_primary_display_reading(ocr_data):
     return candidate
 
 
-def read_ut501a_frame(frame, pytesseract_module):
+def read_ut501a_frame(frame, pytesseract_module, ocr_region=None):
     if frame is None or not hasattr(frame, "shape") or len(frame.shape) < 2:
         raise ValueError("Camera returned an invalid frame")
 
@@ -223,6 +223,17 @@ def read_ut501a_frame(frame, pytesseract_module):
     if len(frame.shape) == 3 and frame.shape[2] == 3:
         frame = frame[:, :, ::-1].copy()
     image = Image.fromarray(frame).convert("L")
+    if ocr_region is not None:
+        left = round(ocr_region["x"] * width)
+        top = round(ocr_region["y"] * height)
+        right = round((ocr_region["x"] + ocr_region["width"]) * width)
+        bottom = round((ocr_region["y"] + ocr_region["height"]) * height)
+        right = min(width, max(left + 1, right))
+        bottom = min(height, max(top + 1, bottom))
+        image = image.crop(
+            (left, top, right, bottom)
+        )
+        width, height = right - left, bottom - top
     image = ImageOps.autocontrast(image)
     sharpened = image.filter(
         ImageFilter.UnsharpMask(radius=1.5, percent=150, threshold=3)
@@ -329,6 +340,7 @@ def capture_last_stable_reading(
     sleep=time.sleep,
     preview_frame=None,
     ocr_executor=None,
+    ocr_status_callback=None,
 ):
     deadline = monotonic() + duration
     samples = deque(maxlen=OCR_STABLE_WINDOW)
@@ -343,6 +355,10 @@ def capture_last_stable_reading(
     ocr_future = None
     next_sample = monotonic()
 
+    def publish_status(phase, message, value_gohm=None):
+        if ocr_status_callback is not None:
+            ocr_status_callback(phase, message, value_gohm)
+
     def consume_ocr_result(future):
         nonlocal latest_stable, last_status, status_count
         nonlocal readable_count, unreadable_count, last_ocr_output
@@ -354,6 +370,10 @@ def capture_last_stable_reading(
         except MeterReadingStatusError as error:
             samples.clear()
             latest_stable = None
+            publish_status(
+                "unreadable",
+                f"Meter displays {error.status}; no numeric value captured",
+            )
             if error.status == last_status:
                 status_count += 1
             else:
@@ -363,9 +383,16 @@ def capture_last_stable_reading(
                 raise error
         except ValueError:
             unreadable_count += 1
+            detail = last_ocr_output or "No text recognized"
+            publish_status("unreadable", f"Unreadable: {detail}")
             return
         else:
             readable_count += 1
+            publish_status(
+                "candidate",
+                f"Candidate (not saved): {last_ocr_output}",
+                value,
+            )
             last_status = None
             status_count = 0
             samples.append(value)
@@ -375,9 +402,15 @@ def capture_last_stable_reading(
             ]
             if len(matching_samples) >= OCR_STABLE_SAMPLES:
                 latest_stable = statistics.median(matching_samples)
+                publish_status(
+                    "captured",
+                    f"Captured: {latest_stable:g} GΩ",
+                    latest_stable,
+                )
             else:
                 latest_stable = None
 
+    publish_status("capturing", "Looking for a stable reading")
     try:
         while monotonic() < deadline:
             if hasattr(camera, "capture_array"):
@@ -409,11 +442,13 @@ def capture_last_stable_reading(
                 ocr_future.cancel()
                 unreadable_count += 1
                 last_ocr_output = "OCR sample exceeded capture deadline"
+                publish_status("unreadable", last_ocr_output)
     finally:
         if owns_executor:
             executor.shutdown(wait=False, cancel_futures=True)
 
     if latest_stable is None:
+        publish_status("failed", "Not captured: no stable reading")
         print(f"[OCR DEBUG] Readable samples: {readable_count}")
         print(f"[OCR DEBUG] Unreadable samples: {unreadable_count}")
         print(f"[OCR DEBUG] Recent readings: {list(samples)}")
@@ -517,6 +552,7 @@ def _handle_capture_event(
     camera,
     image_to_text,
     preview_frame=None,
+    ocr_status_callback=None,
 ):
     index = message.get("index")
     motor_id = message.get("motorId")
@@ -564,8 +600,11 @@ def _handle_capture_event(
             camera,
             image_to_text,
             preview_frame=preview_frame,
+            ocr_status_callback=ocr_status_callback,
         )
     except (OSError, RuntimeError, ValueError) as error:
+        if ocr_status_callback is not None:
+            ocr_status_callback("failed", f"Not captured: {error}")
         error_code = (
             error.error_code
             if isinstance(error, MeterReadingStatusError)
@@ -603,6 +642,7 @@ def run_ocr_gateway(
     image_to_text,
     motor_session=None,
     preview_frame=None,
+    ocr_status_callback=None,
 ):
     pending_test = None
     next_retry = 0
@@ -728,6 +768,7 @@ def run_ocr_gateway(
                                 camera,
                                 image_to_text,
                                 preview_frame,
+                                ocr_status_callback,
                             )
                             continue
                         if event is not None:
@@ -821,8 +862,13 @@ def main():
             session,
             queue,
             camera,
-            lambda frame: read_ut501a_frame(frame, pytesseract),
+            lambda frame: read_ut501a_frame(
+                frame,
+                pytesseract,
+                preview_server.get_ocr_region(),
+            ),
             preview_frame=show_camera_frame,
+            ocr_status_callback=preview_server.set_ocr_status,
         )
     finally:
         if preview_server is not None:
