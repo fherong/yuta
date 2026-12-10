@@ -50,6 +50,14 @@ enum SaveResult {
   SAVE_QUEUED
 };
 
+enum OcrResponseType {
+  OCR_RESPONSE_IGNORED,
+  OCR_RESPONSE_VALUE,
+  OCR_RESPONSE_OVER_RANGE,
+  OCR_RESPONSE_METER_ERROR,
+  OCR_RESPONSE_ERROR
+};
+
 const byte ROWS = 4;
 const byte COLS = 4;
 
@@ -1026,15 +1034,7 @@ void sendTestRecord(
 // CAMERA OCR MEASUREMENTS
 // =====================================================
 
-enum OcrResponseType {
-  OCR_RESPONSE_IGNORED,
-  OCR_RESPONSE_VALUE,
-  OCR_RESPONSE_OVER_RANGE,
-  OCR_RESPONSE_METER_ERROR,
-  OCR_RESPONSE_ERROR
-};
-
-OcrResponseType parseOcrResponse(
+int parseOcrResponse(
   char* line,
   int expectedIndex,
   float &value
@@ -1049,9 +1049,21 @@ OcrResponseType parseOcrResponse(
       return OCR_RESPONSE_IGNORED;
     }
 
-    char* end = nullptr;
-    float parsedValue = strtof(valueText, &end);
-    if (end == valueText || *end != '\0' || !isfinite(parsedValue) || parsedValue < 0) {
+    bool hasDigit = false;
+    bool hasDecimal = false;
+    for (char* character = valueText; *character; character++) {
+      if (*character >= '0' && *character <= '9') {
+        hasDigit = true;
+      } else if (*character == '.' && !hasDecimal) {
+        hasDecimal = true;
+      } else {
+        return OCR_RESPONSE_ERROR;
+      }
+    }
+    if (!hasDigit) return OCR_RESPONSE_ERROR;
+
+    float parsedValue = atof(valueText);
+    if (!isfinite(parsedValue) || parsedValue < 0) {
       return OCR_RESPONSE_ERROR;
     }
 
@@ -1115,7 +1127,7 @@ bool captureOcrMeasurement(int measurementIndex) {
     bool discardingLine = false;
     bool retryCapture = false;
     bool responseReceived = false;
-    OcrResponseType captureResponse = OCR_RESPONSE_IGNORED;
+    int captureResponse = OCR_RESPONSE_IGNORED;
 
     while (millis() - startTime < 75000) {
       while (Serial.available()) {
