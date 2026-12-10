@@ -771,7 +771,7 @@ class OCRReadingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "All six"):
             build_ocr_test_record(data, {"raw_ab": 1.25})
 
-    def test_capture_keeps_the_latest_stable_value_in_the_window(self):
+    def test_capture_returns_the_first_valid_reading_for_operator_review(self):
         class Clock:
             now = 0
 
@@ -789,7 +789,7 @@ class OCRReadingTests(unittest.TestCase):
                 return True, self.frame
 
         clock = Clock()
-        readings = iter(["1.0 G"] * 4 + ["2.0 G"] * 4)
+        readings = iter(["1.0 G", "2.0 G"])
         preview_frames = []
         ocr_statuses = []
         value = capture_last_stable_reading(
@@ -804,10 +804,10 @@ class OCRReadingTests(unittest.TestCase):
             ocr_status_callback=lambda *status: ocr_statuses.append(status),
         )
 
-        self.assertEqual(value, 2.0)
-        self.assertGreater(len(preview_frames), 80)
+        self.assertEqual(value, 1.0)
+        self.assertGreater(len(preview_frames), 0)
         self.assertEqual(ocr_statuses[0][0], "capturing")
-        self.assertIn(("captured", "Captured: 2 GΩ", 2.0), ocr_statuses)
+        self.assertIn(("captured", "Captured: 1 GΩ", 1.0), ocr_statuses)
 
     def test_capture_ignores_unreadable_frames_and_one_numeric_outlier(self):
         class Clock:
@@ -905,7 +905,7 @@ class OCRReadingTests(unittest.TestCase):
                 ocr_executor=self.ImmediateExecutor(),
             )
 
-    def test_capture_fails_when_no_four_samples_are_within_tolerance(self):
+    def test_capture_returns_a_reading_without_waiting_for_repeated_samples(self):
         class Clock:
             now = 0
 
@@ -923,17 +923,17 @@ class OCRReadingTests(unittest.TestCase):
                 return True, self.frame
 
         clock = Clock()
-        readings = iter(["1.0 G", "1.1 G"] * 4)
-        with self.assertRaisesRegex(ValueError, "No stable"):
-            capture_last_stable_reading(
-                Camera(),
-                lambda frame: next(readings),
-                duration=2,
-                sample_interval=0.25,
-                monotonic=clock.monotonic,
-                sleep=clock.sleep,
-                ocr_executor=self.ImmediateExecutor(),
-            )
+        value = capture_last_stable_reading(
+            Camera(),
+            lambda _frame: "1.0 G",
+            duration=2,
+            sample_interval=0.25,
+            monotonic=clock.monotonic,
+            sleep=clock.sleep,
+            ocr_executor=self.ImmediateExecutor(),
+        )
+
+        self.assertEqual(value, 1.0)
 
 
 class OCRSerialFlowTests(unittest.TestCase):

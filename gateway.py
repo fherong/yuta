@@ -25,7 +25,7 @@ OCR_REGION_PATH = os.getenv(
 OCR_TEST_SECONDS = 60
 OCR_TESSERACT_TIMEOUT_SECONDS = 4.0
 OCR_SAMPLE_INTERVAL = 0.5
-OCR_STABLE_SAMPLES = 3
+OCR_STABLE_SAMPLES = 1
 OCR_STABLE_WINDOW = 8
 OCR_STABILITY_TOLERANCE = 0.005
 OCR_FIELDS = (
@@ -178,27 +178,6 @@ def _ocr_needs_decimal_retry(text):
     units = OCR_UNIT_PATTERN.findall(text)
     digit_count = sum(character.isdigit() for character in numbers[0])
     return not units or digit_count >= 3
-
-
-def _reconcile_ocr_readings(rapid_reading, tesseract_reading):
-    if not rapid_reading:
-        return tesseract_reading
-    if not tesseract_reading:
-        return rapid_reading
-
-    rapid_value = parse_ut501a_reading(rapid_reading)
-    tesseract_value = parse_ut501a_reading(tesseract_reading)
-    tolerance = max(0.0001, abs(rapid_value) * OCR_STABILITY_TOLERANCE)
-    same_number = _ocr_digit_signature(rapid_reading) == _ocr_digit_signature(
-        tesseract_reading
-    )
-    values_agree = abs(rapid_value - tesseract_value) <= tolerance
-
-    if same_number or values_agree:
-        if _ocr_has_decimal(tesseract_reading) and not _ocr_has_decimal(rapid_reading):
-            return tesseract_reading
-        return rapid_reading
-    return None
 
 
 def _read_primary_display_reading(ocr_data):
@@ -474,8 +453,10 @@ def read_ut501a_frame(
                                 ocr_diagnostics.append(
                                     f"RapidOCR enlarged={enlarged_rapid_reading}"
                                 )
-                    if rapid_reading is None:
-                        rapid_reading = first_rapid_reading
+                    # RapidOCR is the primary reader. Once it has a valid
+                    # number, Tesseract must not reject or replace it; the
+                    # operator confirms or corrects it on the Arduino LCD.
+                    return first_rapid_reading
 
             rapid_output = (
                 rapidocr_result[0]
@@ -516,15 +497,7 @@ def read_ut501a_frame(
 
     display_reading = _read_primary_display_reading(ocr_data)
     if display_reading:
-        reconciled_reading = _reconcile_ocr_readings(
-            rapid_reading,
-            display_reading,
-        )
-        if reconciled_reading:
-            return reconciled_reading
-        ocr_diagnostics.append(
-            f"OCR disagreement: RapidOCR={rapid_reading}; Tesseract={display_reading}"
-        )
+        return display_reading
 
     if isinstance(ocr_data, str):
         data_words = [
@@ -588,21 +561,7 @@ def read_ut501a_frame(
             elif len(cluster) == len(best_cluster) and cluster != best_cluster:
                 tied_clusters = True
         if best_cluster and not tied_clusters:
-            tesseract_reading = best_cluster[-1][1]
-            reconciled_reading = _reconcile_ocr_readings(
-                rapid_reading,
-                tesseract_reading,
-            )
-            if reconciled_reading:
-                return reconciled_reading
-            ocr_diagnostics.append(
-                f"OCR disagreement: RapidOCR={rapid_reading}; "
-                f"Tesseract={tesseract_reading}"
-            )
-
-    if rapid_reading:
-        if not any("OCR disagreement:" in item for item in ocr_diagnostics):
-            return rapid_reading
+            return best_cluster[-1][1]
 
     if ocr_diagnostics:
         return "RAW OCR: " + " | ".join(ocr_diagnostics)[:400]
@@ -687,9 +646,9 @@ def capture_last_stable_reading(
                     latest_stable,
                 )
 
-    publish_status("capturing", "Looking for a stable reading")
+    publish_status("capturing", "Waiting for a valid OCR reading")
     try:
-        while monotonic() < deadline:
+        while monotonic() < deadline and latest_stable is None:
             if hasattr(camera, "capture_array"):
                 frame = camera.capture_array()
             else:
@@ -706,7 +665,7 @@ def capture_last_stable_reading(
                 ocr_future = None
                 next_sample = now + sample_interval
 
-            if ocr_future is None and now >= next_sample:
+            if ocr_future is None and latest_stable is None and now >= next_sample:
                 ocr_future = executor.submit(image_to_text, frame)
 
             # Keep the live preview responsive without encoding frames as fast
@@ -732,7 +691,7 @@ def capture_last_stable_reading(
             executor.shutdown(wait=False, cancel_futures=True)
 
     if latest_stable is None:
-        publish_status("failed", "Not captured: no stable reading")
+        publish_status("failed", "Not captured: no valid OCR reading")
         print(f"[OCR DEBUG] Readable samples: {readable_count}")
         print(f"[OCR DEBUG] Unreadable samples: {unreadable_count}")
         print(f"[OCR DEBUG] Recent readings: {list(samples)}")
@@ -744,9 +703,9 @@ def capture_last_stable_reading(
         if last_ocr_output:
             details += f"; last OCR text: {last_ocr_output!r}"
         if final_sample_timed_out:
-            details += "; final OCR sample was still running at the deadline"
+            details += "; final OCR sample exceeded capture deadline (still running)"
         raise ValueError(
-            "No stable UT501A resistance reading was detected during the test "
+            "No valid UT501A resistance reading was detected during the capture window "
             f"({details})"
         )
     return latest_stable
@@ -795,7 +754,7 @@ def build_ocr_test_record(data, captured_values, timestamp=None):
         raise ValueError("testVoltage and motorVoltage must be greater than zero")
 
     if not isinstance(captured_values, dict) or set(captured_values) != set(OCR_FIELDS):
-        raise ValueError("All six stable OCR readings are required")
+        raise ValueError("All six operator-reviewed OCR readings are required")
 
     for field in OCR_FIELDS:
         value_gohm = captured_values[field]
@@ -902,7 +861,7 @@ def _handle_capture_event(
 
     pending_test["captured"][field] = value_gohm
     _write_capture_result(arduino, index, value_gohm)
-    print(f"Captured final stable {field}: {value_gohm:g} GΩ")
+    print(f"Captured OCR {field}: {value_gohm:g} GΩ")
     return pending_test
 
 
