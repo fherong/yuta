@@ -19,7 +19,7 @@ BAUD_RATE = gatewayy.BAUD_RATE
 CAMERA_WEB_HOST = os.getenv("CAMERA_WEB_HOST", "0.0.0.0")
 CAMERA_WEB_PORT = int(os.getenv("CAMERA_WEB_PORT", "8080"))
 OCR_TEST_SECONDS = 60
-OCR_TESSERACT_TIMEOUT_SECONDS = 1.5
+OCR_TESSERACT_TIMEOUT_SECONDS = 4.0
 OCR_SAMPLE_INTERVAL = 0.5
 OCR_STABLE_SAMPLES = 3
 OCR_STABLE_WINDOW = 8
@@ -32,6 +32,7 @@ OCR_FIELDS = (
     "raw_bg",
     "raw_cg",
 )
+OCR_REGION_RIGHT_PADDING = 0.20
 OCR_NUMBER_PATTERN = re.compile(r"(?<![\d.])(?:\d+(?:\.\d*)?|\.\d+)(?![\d.])")
 OCR_UNIT_PATTERN = re.compile(r"[MG]", re.IGNORECASE)
 OCR_STATUS_PATTERN = re.compile(r"(OL|0L|OVERLOAD|ERR|ERROR)(?:[MG])?")
@@ -328,7 +329,15 @@ def read_ut501a_frame(
     if ocr_region is not None:
         left = round(ocr_region["x"] * width)
         top = round(ocr_region["y"] * height)
-        right = round((ocr_region["x"] + ocr_region["width"]) * width)
+        right = round(
+            min(
+                1.0,
+                ocr_region["x"]
+                + ocr_region["width"]
+                + OCR_REGION_RIGHT_PADDING,
+            )
+            * width
+        )
         bottom = round((ocr_region["y"] + ocr_region["height"]) * height)
         right = min(width, max(left + 1, right))
         bottom = min(height, max(top + 1, bottom))
