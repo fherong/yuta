@@ -341,6 +341,7 @@ def capture_last_stable_reading(
         nonlocal readable_count, unreadable_count, last_ocr_output
         ocr_output = future.result()
         last_ocr_output = str(ocr_output).strip()[:240]
+        print(f"[OCR DEBUG] Raw output: {last_ocr_output!r}")
         try:
             value = parse_ut501a_reading(ocr_output)
         except MeterReadingStatusError as error:
@@ -411,6 +412,9 @@ def capture_last_stable_reading(
             executor.shutdown(wait=True)
 
     if latest_stable is None:
+        print(f"[OCR DEBUG] Readable samples: {readable_count}")
+        print(f"[OCR DEBUG] Unreadable samples: {unreadable_count}")
+        print(f"[OCR DEBUG] Recent readings: {list(samples)}")
         details = (
             f"{readable_count} readable and {unreadable_count} unreadable OCR samples"
         )
