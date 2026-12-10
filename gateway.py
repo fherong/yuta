@@ -100,6 +100,17 @@ def open_picamera2_camera():
         )
     )
     camera.start()
+    camera_controls = getattr(camera, "camera_controls", {})
+    if isinstance(camera_controls, dict) and "AfMode" in camera_controls:
+        try:
+            from libcamera import controls
+
+            camera.set_controls({"AfMode": controls.AfModeEnum.Continuous})
+            print("Camera continuous autofocus enabled")
+        except Exception as error:
+            print(f"Camera autofocus unavailable; check focus manually: {error}")
+    else:
+        print("Camera has no autofocus control; check focus manually")
     return PiCameraCapture(camera)
 
 

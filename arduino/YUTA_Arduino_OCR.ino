@@ -728,6 +728,9 @@ bool readNumber(String prompt, float &value) {
   lcd.print(prompt.substring(0, 20));
 
   while (true) {
+    lcd.setCursor(0, 2);
+    lcd.print("A=DECIMAL *=DELETE");
+
     lcd.setCursor(0, 1);
     lcd.print("                    ");
 
@@ -735,7 +738,7 @@ bool readNumber(String prompt, float &value) {
     lcd.print("Value: " + input);
 
     lcd.setCursor(0, 3);
-    lcd.print("# OK * DEL D CANCEL");
+    lcd.print("#=ENTER D=CANCEL");
 
     char key = keypad.getKey();
 
