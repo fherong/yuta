@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 from camera_preview import (
     CameraPreviewServer,
     configure_site_wifi,
+    get_camera_ip_address,
     get_network_status,
     scan_site_wifi,
     validate_ocr_region,
@@ -17,6 +18,7 @@ from camera_preview import (
 from gateway import (
     OCR_FIELDS,
     MeterReadingStatusError,
+    _send_camera_ip_address,
     _save_record,
     _handle_capture_event,
     build_ocr_test_record,
@@ -243,6 +245,58 @@ class OCRReadingTests(unittest.TestCase):
             status,
             {"networkMode": "site_wifi", "firebaseReachable": False},
         )
+
+    def test_camera_ip_uses_the_active_site_wifi_address(self):
+        with patch(
+            "camera_preview.subprocess.run",
+            side_effect=[
+                SimpleNamespace(stdout="YUTA-Site\n"),
+                SimpleNamespace(stdout="192.168.1.15/24\n"),
+            ],
+        ) as run:
+            address = get_camera_ip_address()
+
+        self.assertEqual(address, "192.168.1.15")
+        self.assertEqual(
+            run.call_args.args[0],
+            [
+                "nmcli",
+                "-g",
+                "IP4.ADDRESS",
+                "connection",
+                "show",
+                "--active",
+                "id",
+                "YUTA-Site",
+            ],
+        )
+
+    def test_camera_ip_uses_the_setup_hotspot_address_when_active(self):
+        with patch(
+            "camera_preview.subprocess.run",
+            side_effect=[
+                SimpleNamespace(stdout="YUTA-Setup\n"),
+                SimpleNamespace(stdout="10.42.0.1/24\n"),
+            ],
+        ):
+            address = get_camera_ip_address()
+
+        self.assertEqual(address, "10.42.0.1")
+
+    def test_camera_ip_reports_unavailable_without_an_active_yuta_network(self):
+        with patch(
+            "camera_preview.subprocess.run",
+            return_value=SimpleNamespace(stdout="Wired connection 1\n"),
+        ):
+            self.assertIsNone(get_camera_ip_address())
+
+    def test_camera_ip_response_is_sent_to_the_arduino(self):
+        arduino = Mock()
+        with patch("gateway.get_camera_ip_address", return_value="192.168.1.15"):
+            _send_camera_ip_address(arduino)
+
+        arduino.write.assert_called_once_with(b"CAMERA_IP|192.168.1.15\n")
+        arduino.flush.assert_called_once_with()
 
     def test_wifi_setup_endpoint_rejects_non_hotspot_clients(self):
         server = CameraPreviewServer("127.0.0.1", 0)

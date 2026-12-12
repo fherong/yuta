@@ -9,7 +9,7 @@ import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
-from camera_preview import CameraPreviewServer
+from camera_preview import CameraPreviewServer, get_camera_ip_address
 import gatewayy
 
 
@@ -702,6 +702,17 @@ def _write_capture_result(arduino, index, value=None, error_code=None):
     arduino.flush()
 
 
+def _send_camera_ip_address(arduino):
+    try:
+        camera_ip = get_camera_ip_address()
+    except RuntimeError as error:
+        print(f"Unable to read the camera IP address: {error}")
+        camera_ip = None
+    response = f"CAMERA_IP|{camera_ip or 'UNAVAILABLE'}\n"
+    arduino.write(response.encode("ascii"))
+    arduino.flush()
+
+
 def _save_record(arduino, record, queue, session):
     record_id = queue.enqueue(record)
     gatewayy.send_ack(arduino, "QUEUED")
@@ -909,6 +920,10 @@ def run_ocr_gateway(
 
                         if line == "SHUTDOWN":
                             gatewayy.request_pi_shutdown(arduino)
+                            continue
+
+                        if line == "CAMERA_IP?":
+                            _send_camera_ip_address(arduino)
                             continue
 
                         if line == "LIST?":

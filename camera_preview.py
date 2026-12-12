@@ -148,6 +148,56 @@ def activate_site_wifi():
         print("Could not activate saved site Wi-Fi; the YUTA-Setup hotspot remains available.")
 
 
+def get_camera_ip_address():
+    try:
+        active_result = subprocess.run(
+            ["nmcli", "-g", "NAME", "connection", "show", "--active"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError("Could not read the active Wi-Fi connection") from error
+
+    active_connections = set(active_result.stdout.splitlines())
+    profile = next(
+        (name for name in ("YUTA-Site", "YUTA-Setup") if name in active_connections),
+        None,
+    )
+    if profile is None:
+        return None
+
+    try:
+        address_result = subprocess.run(
+            [
+                "nmcli",
+                "-g",
+                "IP4.ADDRESS",
+                "connection",
+                "show",
+                "--active",
+                "id",
+                profile,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError(f"Could not read the IP address for {profile}") from error
+
+    for candidate in address_result.stdout.splitlines():
+        try:
+            address = ipaddress.ip_interface(candidate.strip()).ip
+        except ValueError:
+            continue
+        if isinstance(address, ipaddress.IPv4Address) and not address.is_unspecified:
+            return str(address)
+    return None
+
+
 def get_network_status():
     try:
         result = subprocess.run(

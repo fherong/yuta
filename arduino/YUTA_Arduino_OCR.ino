@@ -269,6 +269,56 @@ void requestMotorList() {
   delay(1200);
 }
 
+void showCameraIpAddress() {
+  showMessage("CAMERA PREVIEW IP", "Checking Pi network...");
+  Serial.println("CAMERA_IP?");
+
+  char buffer[64];
+  int index = 0;
+  bool receivedAddress = false;
+  unsigned long startTime = millis();
+
+  while (millis() - startTime < 5000 && !receivedAddress) {
+    while (Serial.available()) {
+      char character = Serial.read();
+      if (character == '\r') continue;
+
+      if (character == '\n') {
+        buffer[index] = '\0';
+        if (strncmp(buffer, "CAMERA_IP|", 10) == 0) {
+          memmove(buffer, buffer + 10, strlen(buffer + 10) + 1);
+          receivedAddress = true;
+          break;
+        }
+        index = 0;
+      } else if (index < sizeof(buffer) - 1) {
+        buffer[index++] = character;
+      }
+    }
+  }
+
+  if (receivedAddress && strcmp(buffer, "UNAVAILABLE") != 0) {
+    showMessage(
+      "CAMERA PREVIEW IP",
+      String(buffer),
+      "Port: 8080",
+      "# = BACK"
+    );
+  } else {
+    showMessage(
+      "CAMERA IP UNAVAILABLE",
+      "Check Pi Wi-Fi",
+      "Try again later",
+      "# = BACK"
+    );
+  }
+
+  while (keypad.getKey() != '#') {
+    delay(50);
+  }
+  readyScreenShown = false;
+}
+
 // =====================================================
 // MOTOR SELECTION
 // =====================================================
@@ -1531,7 +1581,7 @@ void loop() {
         F("LOGIN REQUIRED"),
         F("A = Login"),
         F("B = Shut down Pi"),
-        F("No tests without login")
+        F("# = Camera IP")
       );
       readyScreenShown = true;
     }
@@ -1543,6 +1593,8 @@ void loop() {
     } else if (loginKey == 'B') {
       readyScreenShown = false;
       requestPiShutdown();
+    } else if (loginKey == '#') {
+      showCameraIpAddress();
     }
     return;
   }
@@ -1553,7 +1605,7 @@ void loop() {
         F("NO MOTORS FOUND"),
         F("Check Pi connection"),
         F("D=Retry list B=OFF"),
-        F("C = Change user")
+        F("C=USER #=CAMERA IP")
       );
 
       readyScreenShown = true;
@@ -1572,6 +1624,8 @@ void loop() {
     } else if (key == 'B') {
       readyScreenShown = false;
       requestPiShutdown();
+    } else if (key == '#') {
+      showCameraIpAddress();
     }
 
     return;
@@ -1582,7 +1636,7 @@ void loop() {
       "Y.U.T.A. READY",
       "User: " + String(operatorName).substring(0, 14),
       "A=START D=MOTORS",
-      "B=SHUTDOWN C=USER"
+      "B=OFF C=USER #=IP"
     );
 
     readyScreenShown = true;
@@ -1605,5 +1659,7 @@ void loop() {
   } else if (key == 'B') {
     readyScreenShown = false;
     requestPiShutdown();
+  } else if (key == '#') {
+    showCameraIpAddress();
   }
 }
