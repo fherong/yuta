@@ -428,8 +428,7 @@ export default function App() {
       return;
     }
 
-    window.open(url.toString(), '_blank', 'noopener,noreferrer');
-    setShowCameraAccess(false);
+    window.location.assign(url.toString());
   };
 
   const handleOpenCustomCamera = (event) => {
