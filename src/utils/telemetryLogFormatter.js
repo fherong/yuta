@@ -38,6 +38,34 @@ export function convertTelemetryLogUnit(log, targetUnit) {
   return convertedLog;
 }
 
+export function getMinimumIRInMOhms(log) {
+  const readings = RESISTANCE_DISPLAY_FIELDS
+    .map((field) => log[field])
+    .filter((reading) => reading !== null && reading !== undefined && reading !== "")
+    .map(Number)
+    .filter(Number.isFinite);
+
+  if (readings.length !== RESISTANCE_DISPLAY_FIELDS.length) return null;
+
+  const minimum = Math.min(...readings);
+  return log.reading_unit === "GΩ" ? minimum * 1000 : minimum;
+}
+
+export function prepareTelemetryChartData(logs) {
+  return logs.map((log) => {
+    const normalizedLog = convertTelemetryLogUnit(log, "MΩ");
+    const chartLog = { ...normalizedLog };
+
+    for (const field of [...RESISTANCE_DISPLAY_FIELDS, "ir_min"]) {
+      if (chartLog[field] === "" || chartLog[field] == null) {
+        chartLog[field] = null;
+      }
+    }
+
+    return chartLog;
+  });
+}
+
 function getArduinoManualStatus(item) {
   if (item.ncAuxSafe === false || item.zeroVoltageSafe === false) {
     return "SAFETY INTERLOCK FAILED";

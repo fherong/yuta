@@ -2,8 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  evaluateMotorStatus,
+} from "../src/utils/ieeeStandards.js";
+import {
   convertTelemetryLogUnit,
   formatTelemetryLog,
+  getMinimumIRInMOhms,
+  prepareTelemetryChartData,
 } from "../src/utils/telemetryLogFormatter.js";
 
 test("converts log readings from GOhm to MOhm without changing stored values", () => {
@@ -47,6 +52,68 @@ test("formats GOhm readings to three decimal places", () => {
   assert.equal(converted.ab_corrected, "1.250");
   assert.equal(converted.bc_corrected, "0.005");
   assert.equal(log.ab_corrected, 1.25);
+});
+
+test("finds the lowest line reading and converts it from GOhm to MOhm", () => {
+  const minimum = getMinimumIRInMOhms({
+    reading_unit: "GΩ",
+    ab_corrected: 0.14,
+    bc_corrected: 0.168,
+    ca_corrected: 0.188,
+    ag_corrected: 0.428,
+    bg_corrected: 0.410,
+    cg_corrected: 0.475,
+  });
+
+  assert.equal(minimum, 140);
+  assert.equal(evaluateMotorStatus(minimum, 40, 220).status, "Normal");
+});
+
+test("returns no minimum when a test has no valid line readings", () => {
+  const minimum = getMinimumIRInMOhms({
+    reading_unit: "MΩ",
+    ab_corrected: "",
+    bc_corrected: "",
+    ca_corrected: "",
+    ag_corrected: "",
+    bg_corrected: "",
+    cg_corrected: "",
+  });
+
+  assert.equal(minimum, null);
+});
+
+test("does not evaluate a test with an incomplete set of line readings", () => {
+  const minimum = getMinimumIRInMOhms({
+    reading_unit: "MΩ",
+    ab_corrected: 140,
+    bc_corrected: 168,
+    ca_corrected: 188,
+    ag_corrected: 428,
+    bg_corrected: 410,
+    cg_corrected: "",
+  });
+
+  assert.equal(minimum, null);
+});
+
+test("normalizes chart readings to MOhm and preserves missing readings as gaps", () => {
+  const [record] = prepareTelemetryChartData([{
+    reading_unit: "GΩ",
+    ab_corrected: 0.14,
+    bc_corrected: "",
+    ca_corrected: 0.188,
+    ag_corrected: "",
+    bg_corrected: null,
+    cg_corrected: 0.475,
+    ir_min: "",
+  }]);
+
+  assert.equal(record.ab_corrected, 140);
+  assert.equal(record.cg_corrected, 475);
+  assert.equal(record.bc_corrected, null);
+  assert.equal(record.ag_corrected, null);
+  assert.equal(record.ir_min, null);
 });
 
 test("keeps Arduino readings unchanged while deriving display status", () => {

@@ -15,7 +15,12 @@ import {
   fetchTelemetryHistory
 } from './services/telemetryService';
 import { getEmployeeId } from './utils/employeeId';
-import { convertTelemetryLogUnit, formatTelemetryLog } from './utils/telemetryLogFormatter.js';
+import {
+  convertTelemetryLogUnit,
+  formatTelemetryLog,
+  getMinimumIRInMOhms,
+  prepareTelemetryChartData,
+} from './utils/telemetryLogFormatter.js';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   LogOut, 
@@ -218,10 +223,11 @@ export default function App() {
   );
 
   // Filter dataset by test voltage safely with type casting
-  const chartDataset = filteredLogs.filter(log => {
+  const filteredChartLogs = filteredLogs.filter(log => {
     if (voltageFilter === 'ALL') return true;
     return Number(log.test_voltage) === Number(voltageFilter);
   });
+  const chartDataset = prepareTelemetryChartData(filteredChartLogs);
 
   const latest = (selectedMotor?.id === 'motor-mock' && liveTelemetry) ? {
     raw_ir: Number(liveTelemetry.rawIR || 2.20).toFixed(2),
@@ -251,11 +257,12 @@ export default function App() {
     formattedDate: "AWAITING TEST"
   });
 
-  const currentEval = selectedMotor ? evaluateMotorStatus(
-    parseFloat(latest.cg_corrected || latest.raw_ir), 
-    parseFloat(latest.temperature), 
-    selectedMotor.rated_voltage
-  ) : { isSafe: true, ir40: 2.20, irMin: 1.38 };
+  const minimumIR = getMinimumIRInMOhms(latest);
+  const currentEval = selectedMotor
+    ? minimumIR === null
+      ? null
+      : evaluateMotorStatus(minimumIR, 40, selectedMotor.rated_voltage)
+    : { isSafe: true, ir40: 2.20, irMin: 1.38 };
 
   const handleProvisionEmployee = async (e) => {
     e.preventDefault();
@@ -667,8 +674,12 @@ export default function App() {
                 <div className="border-2 border-[#e2d8cd] p-5 bg-[#f8f5ee]">
                   <span className="text-xs font-bold tracking-[0.15em] text-[#57534e] uppercase block">EVALUATION</span>
                   <div className="mt-3">
-                    <span className={`text-xl font-black ${currentEval.isSafe ? 'text-emerald-800' : 'text-rose-700'}`}>
-                      {currentEval.isSafe ? 'NORMAL' : 'MAINT. REQ'}
+                    <span className={`text-xl font-black ${
+                      currentEval ? currentEval.isSafe ? 'text-emerald-800' : 'text-rose-700' : 'text-[#78716c]'
+                    }`}>
+                      {currentEval
+                        ? currentEval.isSafe ? 'NORMAL' : 'MAINT. REQ'
+                        : 'NO VALID TEST'}
                     </span>
                   </div>
                   <p className="text-[10px] font-bold text-[#78716c] uppercase mt-3">IEEE STD 43-2013</p>
@@ -697,7 +708,7 @@ export default function App() {
                 <div className="border-2 border-[#e2d8cd] p-5 bg-[#f8f5ee]">
                   <span className="text-xs font-bold tracking-[0.15em] text-[#57534e] uppercase block">MIN IR (40°C)</span>
                   <div className="mt-2 flex items-baseline gap-1">
-                    <span className="text-3xl font-black tracking-tight">{currentEval.ir40}</span>
+                    <span className="text-3xl font-black tracking-tight">{currentEval?.ir40 ?? '—'}</span>
                     <span className="text-xs text-purple-700 font-black">MΩ</span>
                   </div>
                   <p className="text-[10px] font-bold text-[#78716c] uppercase mt-3">LOWEST OF 6 LINES</p>
