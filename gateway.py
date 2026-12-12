@@ -33,7 +33,7 @@ OCR_FIELDS = (
     "raw_cg",
 )
 OCR_REGION_RIGHT_PADDING = 0.20
-DEFAULT_OCR_UNIT = "G"
+DEFAULT_OCR_UNIT = "M"
 OCR_NUMBER_PATTERN = re.compile(r"(?<![\d.])(?:\d+(?:\.\d*)?|\.\d+)(?![\d.])")
 OCR_UNIT_PATTERN = re.compile(r"[MG]", re.IGNORECASE)
 OCR_STATUS_PATTERN = re.compile(r"(OL|0L|OVERLOAD|ERR|ERROR)(?:[MG])?")

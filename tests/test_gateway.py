@@ -384,10 +384,12 @@ class OCRReadingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exactly one"):
             parse_ut501a_reading("1.2 500 G")
 
-    def test_normalizes_milliohms_and_defaults_unitless_values_to_gigaohms(self):
+    def test_normalizes_readings_and_defaults_unitless_values_to_megohms(self):
         self.assertEqual(parse_ut501a_reading("110 MΩ"), 0.11)
         self.assertEqual(parse_ut501a_reading("0.11 GΩ"), 0.11)
-        self.assertEqual(parse_ut501a_reading("5.50"), 5.5)
+        self.assertEqual(parse_ut501a_reading("125"), 0.125)
+        self.assertEqual(parse_ut501a_reading("130"), 0.13)
+        self.assertEqual(parse_ut501a_reading("50.5"), 0.0505)
 
     def test_identifies_non_numeric_meter_statuses(self):
         with self.assertRaisesRegex(MeterReadingStatusError, "over-range") as error:
@@ -796,6 +798,26 @@ class OCRReadingTests(unittest.TestCase):
         self.assertEqual(record["timestamp"], "2026-11-20T10:00:00Z")
         self.assertNotIn("status", record)
         self.assertNotIn("temperatureC", record)
+
+    def test_unitless_megohm_readings_are_saved_without_inflation(self):
+        data = {
+            "motorId": "motor-001",
+            "motorVoltage": 480,
+            "testVoltage": 1000,
+            "ncAuxSafe": True,
+            "zeroVoltageSafe": True,
+        }
+        readings_mohm = ("125", "130", "50.5", "148", "125", "130")
+        captures = dict(
+            zip(OCR_FIELDS, map(parse_ut501a_reading, readings_mohm))
+        )
+
+        record = build_ocr_test_record(data, captures)
+
+        self.assertEqual(record["raw_ab_GOhm"], 0.125)
+        self.assertEqual(record["raw_ab"], 125)
+        self.assertEqual(record["raw_ca_GOhm"], 0.0505)
+        self.assertEqual(record["raw_ca"], 50.5)
 
     def test_safety_failure_does_not_require_ocr_measurements(self):
         data = {

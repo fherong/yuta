@@ -1108,7 +1108,7 @@ bool confirmOcrMeasurement(int measurementIndex) {
     showMessage(
       String(F("VERIFY OCR ")) + String(measurementIndex + 1) + F("/6"),
       String(measurementNames[measurementIndex]),
-      String(irValues[measurementIndex], 3) + F(" GOhm"),
+      String(irValues[measurementIndex] * 1000.0, 3) + F(" MOhm"),
       String(F("A=OK C=TYPE D=EXIT"))
     );
 
@@ -1118,12 +1118,13 @@ bool confirmOcrMeasurement(int measurementIndex) {
     if (key != 'C') continue;
 
     float correctedValue = 0;
-    if (!readNumber("MANUAL VALUE GOhm", correctedValue)) {
+    if (!readNumber("MANUAL VALUE MOhm", correctedValue)) {
       return false;
     }
 
-    irValues[measurementIndex] = correctedValue;
-    sendOcrCaptureOverride(measurementIndex, correctedValue);
+    float correctedValueGOhm = correctedValue / 1000.0;
+    irValues[measurementIndex] = correctedValueGOhm;
+    sendOcrCaptureOverride(measurementIndex, correctedValueGOhm);
   }
 }
 
@@ -1342,7 +1343,7 @@ bool confirmMeasurements() {
     showMessage(
       "READING " + String(currentReading + 1) + "/6",
       String(measurementNames[currentReading]),
-      String(irValues[currentReading], 3) + F(" GOhm"),
+      String(irValues[currentReading] * 1000.0, 3) + F(" MOhm"),
       String(F("A:NEXT D:SAVE C:RETRY"))
     );
 
