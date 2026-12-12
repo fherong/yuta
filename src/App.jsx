@@ -693,27 +693,22 @@ export default function App() {
                             : 'text-emerald-800'
                     }`}>
                       {currentEval
-                        ? currentEval.status.toUpperCase()
+                        ? currentEval.status === 'Maintenance Required'
+                          ? 'MAINTENANCE REQ.'
+                          : currentEval.status.toUpperCase()
                         : 'NO VALID TEST'}
                     </span>
                   </div>
-                  <p className="mt-3 text-[10px] font-bold text-[#57534e]">
-                    {currentEval?.status === 'Warning'
-                      ? 'Below 5 MΩ — do not start. Clean, dry, and re-test.'
-                      : currentEval?.status === 'Maintenance Required'
-                        ? '5 to <100 MΩ — safe to run; schedule an inspection.'
-                        : currentEval
-                          ? 'At least 100 MΩ — healthy and safe to run.'
-                          : 'A complete set of six readings is required.'}
-                  </p>
                   {currentEval?.requiresLeadCheck && (
-                    <p className="mt-2 text-[10px] font-bold text-amber-800">
-                      ≥5,000 MΩ — check for an open or disconnected lead.
+                    <p className="mt-3">
+                      <span
+                        className="inline-block border border-amber-300 bg-amber-50 px-2 py-1 text-[10px] font-bold text-amber-800"
+                        aria-label="At least 5,000 MΩ; check for an open or disconnected lead"
+                      >
+                        CHECK LEADS
+                      </span>
                     </p>
                   )}
-                  <p className="mt-3 text-[9px] font-bold text-[#78716c]">
-                    NORMAL ≥100 MΩ · MAINTENANCE ≥5 and &lt;100 MΩ · WARNING &lt;5 MΩ
-                  </p>
                 </div>
 
                 {/* 2. NOMINAL DATA BOX (Positioned next to Status) */}
