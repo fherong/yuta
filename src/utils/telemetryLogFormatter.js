@@ -38,7 +38,7 @@ export function convertTelemetryLogUnit(log, targetUnit) {
   return convertedLog;
 }
 
-export function getMinimumIRInMOhms(log) {
+function getIRReadingsInMOhms(log) {
   const readings = RESISTANCE_DISPLAY_FIELDS
     .map((field) => log[field])
     .filter((reading) => reading !== null && reading !== undefined && reading !== "")
@@ -47,8 +47,18 @@ export function getMinimumIRInMOhms(log) {
 
   if (readings.length !== RESISTANCE_DISPLAY_FIELDS.length) return null;
 
-  const minimum = Math.min(...readings);
-  return log.reading_unit === "GΩ" ? minimum * 1000 : minimum;
+  const multiplier = log.reading_unit === "GΩ" ? 1000 : 1;
+  return readings.map((reading) => reading * multiplier);
+}
+
+export function getMinimumIRInMOhms(log) {
+  const readings = getIRReadingsInMOhms(log);
+  return readings === null ? null : Math.min(...readings);
+}
+
+export function getMaximumIRInMOhms(log) {
+  const readings = getIRReadingsInMOhms(log);
+  return readings === null ? null : Math.max(...readings);
 }
 
 export function prepareTelemetryChartData(logs) {

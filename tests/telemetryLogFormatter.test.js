@@ -2,11 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  evaluateMotorStatus,
-} from "../src/utils/ieeeStandards.js";
-import {
   convertTelemetryLogUnit,
   formatTelemetryLog,
+  getMaximumIRInMOhms,
   getMinimumIRInMOhms,
   prepareTelemetryChartData,
 } from "../src/utils/telemetryLogFormatter.js";
@@ -66,7 +64,15 @@ test("finds the lowest line reading and converts it from GOhm to MOhm", () => {
   });
 
   assert.equal(minimum, 140);
-  assert.equal(evaluateMotorStatus(minimum, 40, 220).status, "Normal");
+  assert.equal(getMaximumIRInMOhms({
+    reading_unit: "GΩ",
+    ab_corrected: 0.14,
+    bc_corrected: 0.168,
+    ca_corrected: 0.188,
+    ag_corrected: 0.428,
+    bg_corrected: 0.410,
+    cg_corrected: 0.475,
+  }), 475);
 });
 
 test("returns no minimum when a test has no valid line readings", () => {

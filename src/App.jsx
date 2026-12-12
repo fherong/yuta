@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from './context/AuthContext';
 import { Login } from './components/Login';
-import { evaluateMotorStatus, IEEE_VOLTAGE_THRESHOLDS } from './utils/ieeeStandards';
+import { IEEE_VOLTAGE_THRESHOLDS } from './utils/ieeeStandards';
 import { 
   subscribeToMotors,
   createMotorAsset,
@@ -18,9 +18,12 @@ import { getEmployeeId } from './utils/employeeId';
 import {
   convertTelemetryLogUnit,
   formatTelemetryLog,
+  getMaximumIRInMOhms,
   getMinimumIRInMOhms,
   prepareTelemetryChartData,
 } from './utils/telemetryLogFormatter.js';
+import { evaluateInsulationStatus } from './utils/insulationEvaluation.js';
+import { filterRegisteredUsers } from './utils/registeredUserSearch.js';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   LogOut, 
@@ -100,6 +103,7 @@ export default function App() {
   const [liveTelemetry, setLiveTelemetry] = useState(null);
   const [telemetryLogs, setTelemetryLogs] = useState([]);
   const [registeredUsers, setRegisteredUsers] = useState([]);
+  const [personnelSearch, setPersonnelSearch] = useState('');
   const [archivedItems, setArchivedItems] = useState([]);
   const [archiveError, setArchiveError] = useState('');
   const [archiveMessage, setArchiveMessage] = useState('');
@@ -243,26 +247,31 @@ export default function App() {
     motor_status: liveTelemetry.status || "NORMAL",
     formattedDate: liveTelemetry.timestamp ? new Date(liveTelemetry.timestamp).toLocaleTimeString() : "SYNCED"
   } : (filteredLogs.length > 0 ? filteredLogs[0] : {
-    raw_ir: "2.20",
-    ab_corrected: "2.40",
-    bc_corrected: "2.42",
-    ca_corrected: "2.38",
-    ag_corrected: "2.25",
-    bg_corrected: "2.28",
-    cg_corrected: "2.20",
-    temperature: "38.5",
-    test_voltage: 1000,
-    minutes: 1.0,
-    motor_status: "NORMAL",
+    raw_ir: "",
+    ab_corrected: "",
+    bc_corrected: "",
+    ca_corrected: "",
+    ag_corrected: "",
+    bg_corrected: "",
+    cg_corrected: "",
+    temperature: "",
+    test_voltage: "",
+    minutes: "",
+    motor_status: "NO TEST",
     formattedDate: "AWAITING TEST"
   });
 
   const minimumIR = getMinimumIRInMOhms(latest);
+  const maximumIR = getMaximumIRInMOhms(latest);
   const currentEval = selectedMotor
-    ? minimumIR === null
+    ? minimumIR === null || maximumIR === null
       ? null
-      : evaluateMotorStatus(minimumIR, 40, selectedMotor.rated_voltage)
-    : { isSafe: true, ir40: 2.20, irMin: 1.38 };
+      : {
+          ...evaluateInsulationStatus(minimumIR, maximumIR),
+          ir40: minimumIR,
+        }
+    : { status: 'Normal', isSafe: true, requiresLeadCheck: false, ir40: 2.20 };
+  const filteredRegisteredUsers = filterRegisteredUsers(registeredUsers, personnelSearch);
 
   const handleProvisionEmployee = async (e) => {
     e.preventDefault();
@@ -675,14 +684,36 @@ export default function App() {
                   <span className="text-xs font-bold tracking-[0.15em] text-[#57534e] uppercase block">EVALUATION</span>
                   <div className="mt-3">
                     <span className={`text-xl font-black ${
-                      currentEval ? currentEval.isSafe ? 'text-emerald-800' : 'text-rose-700' : 'text-[#78716c]'
+                      !currentEval
+                        ? 'text-[#78716c]'
+                        : currentEval.status === 'Warning'
+                          ? 'text-rose-700'
+                          : currentEval.status === 'Maintenance Required'
+                            ? 'text-amber-700'
+                            : 'text-emerald-800'
                     }`}>
                       {currentEval
-                        ? currentEval.isSafe ? 'NORMAL' : 'MAINT. REQ'
+                        ? currentEval.status.toUpperCase()
                         : 'NO VALID TEST'}
                     </span>
                   </div>
-                  <p className="text-[10px] font-bold text-[#78716c] uppercase mt-3">IEEE STD 43-2013</p>
+                  <p className="mt-3 text-[10px] font-bold text-[#57534e]">
+                    {currentEval?.status === 'Warning'
+                      ? 'Below 5 MΩ — do not start. Clean, dry, and re-test.'
+                      : currentEval?.status === 'Maintenance Required'
+                        ? '5–99.9 MΩ — safe to run; schedule an inspection.'
+                        : currentEval
+                          ? 'At least 100 MΩ — healthy and safe to run.'
+                          : 'A complete set of six readings is required.'}
+                  </p>
+                  {currentEval?.requiresLeadCheck && (
+                    <p className="mt-2 text-[10px] font-bold text-amber-800">
+                      ≥5,000 MΩ — check for an open or disconnected lead.
+                    </p>
+                  )}
+                  <p className="mt-3 text-[9px] font-bold text-[#78716c]">
+                    NORMAL ≥100 MΩ · MAINTENANCE 5–99.9 MΩ · WARNING &lt;5 MΩ
+                  </p>
                 </div>
 
                 {/* 2. NOMINAL DATA BOX (Positioned next to Status) */}
@@ -706,7 +737,7 @@ export default function App() {
 
                 {/* 3. Min Line Reading */}
                 <div className="border-2 border-[#e2d8cd] p-5 bg-[#f8f5ee]">
-                  <span className="text-xs font-bold tracking-[0.15em] text-[#57534e] uppercase block">MIN IR (40°C)</span>
+                  <span className="text-xs font-bold tracking-[0.15em] text-[#57534e] uppercase block">MIN IR</span>
                   <div className="mt-2 flex items-baseline gap-1">
                     <span className="text-3xl font-black tracking-tight">{currentEval?.ir40 ?? '—'}</span>
                     <span className="text-xs text-purple-700 font-black">MΩ</span>
@@ -971,11 +1002,31 @@ export default function App() {
 
                 <div className="pt-6 border-t-2 border-[#e2d8cd]">
                   <h4 className="text-xs font-black uppercase text-[#44403c] mb-3">DATABASE REGISTERED PERSONNEL</h4>
+                  <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+                    <div className="flex-1">
+                      <label htmlFor="personnel-search" className="mb-1 block text-[10px] font-bold text-[#57534e]">
+                        SEARCH BY EMPLOYEE ID OR NAME
+                      </label>
+                      <input
+                        id="personnel-search"
+                        type="search"
+                        value={personnelSearch}
+                        onChange={(event) => setPersonnelSearch(event.target.value)}
+                        placeholder="Enter an employee ID or name"
+                        className="w-full border border-[#cbd5e1] bg-white px-3 py-2 text-xs font-bold focus:border-purple-700 focus:outline-none"
+                      />
+                    </div>
+                    <span className="text-[10px] font-bold text-[#57534e]" aria-live="polite">
+                      {filteredRegisteredUsers.length} of {registeredUsers.length} personnel
+                    </span>
+                  </div>
                   <div className="divide-y divide-[#e2d8cd]">
                     {registeredUsers.length === 0 ? (
                       <p className="text-xs text-[#78716c]">No operators provisioned in database.</p>
+                    ) : filteredRegisteredUsers.length === 0 ? (
+                      <p className="py-3 text-xs text-[#78716c]">No registered personnel match that ID or name.</p>
                     ) : (
-                      registeredUsers.map((u) => (
+                      filteredRegisteredUsers.map((u) => (
                         <div key={u.id} className="py-3 flex items-center justify-between gap-4 text-xs">
                           <div>
                             <p className="font-black text-[#1c1917]">{u.fullname}</p>
@@ -1263,7 +1314,7 @@ export default function App() {
                 <label className="text-xs font-bold block mb-1">RATED VOLTAGE</label>
                 <select value={newMotorVoltage} onChange={e => setNewMotorVoltage(Number(e.target.value))} className="w-full border-b border-[#cbd5e1] py-1 text-xs bg-transparent font-bold">
                   {IEEE_VOLTAGE_THRESHOLDS.map(t => (
-                    <option key={t.voltage} value={t.voltage}>{t.voltage} VAC (BASELINE: {t.irMin} MΩ)</option>
+                    <option key={t.voltage} value={t.voltage}>{t.voltage} VAC</option>
                   ))}
                 </select>
               </div>
