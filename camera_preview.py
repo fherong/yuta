@@ -922,7 +922,7 @@ class CameraPreviewServer:
         with self._ocr_status_lock:
             self._ocr_status = {
                 "phase": phase,
-                "message": message,
+                "message": f"{value_gohm:g}" if value_gohm is not None else message,
                 "valueGOhm": value_gohm,
             }
 

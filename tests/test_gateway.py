@@ -186,7 +186,7 @@ class OCRReadingTests(unittest.TestCase):
                 status,
                 {
                     "phase": "candidate",
-                    "message": "Candidate (not saved): 25 G",
+                    "message": "25",
                     "valueGOhm": 25,
                 },
             )
