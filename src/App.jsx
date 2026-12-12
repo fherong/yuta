@@ -701,7 +701,7 @@ export default function App() {
                     {currentEval?.status === 'Warning'
                       ? 'Below 5 MΩ — do not start. Clean, dry, and re-test.'
                       : currentEval?.status === 'Maintenance Required'
-                        ? '5–99.9 MΩ — safe to run; schedule an inspection.'
+                        ? '5 to <100 MΩ — safe to run; schedule an inspection.'
                         : currentEval
                           ? 'At least 100 MΩ — healthy and safe to run.'
                           : 'A complete set of six readings is required.'}
@@ -712,7 +712,7 @@ export default function App() {
                     </p>
                   )}
                   <p className="mt-3 text-[9px] font-bold text-[#78716c]">
-                    NORMAL ≥100 MΩ · MAINTENANCE 5–99.9 MΩ · WARNING &lt;5 MΩ
+                    NORMAL ≥100 MΩ · MAINTENANCE ≥5 and &lt;100 MΩ · WARNING &lt;5 MΩ
                   </p>
                 </div>
 

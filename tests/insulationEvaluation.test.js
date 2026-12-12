@@ -11,6 +11,7 @@ test("classifies readings at the warning and maintenance boundaries", () => {
   });
   assert.equal(evaluateInsulationStatus(5, 5).status, "Maintenance Required");
   assert.equal(evaluateInsulationStatus(99.9, 99.9).status, "Maintenance Required");
+  assert.equal(evaluateInsulationStatus(99.999, 99.999).status, "Maintenance Required");
   assert.equal(evaluateInsulationStatus(100, 100).status, "Normal");
 });
 
