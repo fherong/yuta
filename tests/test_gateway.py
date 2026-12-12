@@ -281,7 +281,7 @@ class OCRReadingTests(unittest.TestCase):
                 "password123",
             )
 
-        self.assertIn("switching to this Wi-Fi", message)
+        self.assertIn("joined this Wi-Fi", message)
         self.assertIn("check the connection status", message)
         self.assertEqual(
             run.call_args.args[0],
@@ -290,7 +290,7 @@ class OCRReadingTests(unittest.TestCase):
         self.assertEqual(
             json.loads(run.call_args.kwargs["input"]),
             {
-                "action": "save",
+                "action": "connect",
                 "ssid": "Plant-WiFi",
                 "password": "password123",
             },

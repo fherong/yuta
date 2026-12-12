@@ -50,6 +50,8 @@ sudo bash deploy/setup-yuta-network.sh YOUR_PI_USERNAME
 
 The script asks for a WPA2 password and creates a `YUTA-Setup` recovery hotspot with a low autoconnect priority. The password is shown once at install time; record it securely. It also installs a restricted root helper so the gateway can save a site Wi-Fi profile without running the gateway itself as root. The helper accepts changes only while the Pi is connected to its `YUTA-Setup` hotspot.
 
+After pulling gateway updates, restart the service with `sudo systemctl restart yuta-ocr-gateway.service`. If `deploy/yuta-configure-wifi` changed, update the installed helper from the repository root with `sudo install -o root -g root -m 0755 deploy/yuta-configure-wifi /usr/local/sbin/yuta-configure-wifi`. A full reinstall is not required.
+
 Run the OCR gateway as described above, connect a phone or tablet to `YUTA-Setup`, and open `http://10.42.0.1:8080/`. Use **Set up site Wi-Fi** to scan nearby networks, select the site's Wi-Fi, and enter its password. Hidden networks can still be entered manually. After saving, the Pi switches from `YUTA-Setup` to the selected network, so reconnect the phone to that network. The camera page shows whether the Pi joined site Wi-Fi and can reach Firebase. On future boots it will automatically prefer the saved site network; if that network is unavailable, NetworkManager can activate `YUTA-Setup` again. The camera preview works through either connection without internet.
 
 If the Wi-Fi interface is not named `wlan0`, pass its name as the second installer argument, for example `sudo bash deploy/setup-yuta-network.sh YOUR_PI_USERNAME wlan1`. This setup targets Raspberry Pi OS Trixie with NetworkManager; do not use it on older Raspberry Pi OS releases.

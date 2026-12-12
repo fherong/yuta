@@ -72,7 +72,7 @@ def configure_site_wifi(client_address, ssid, password):
         result = subprocess.run(
             ["sudo", "-n", WIFI_CONFIGURATOR],
             input=json.dumps({
-                "action": "save",
+                "action": "connect",
                 "ssid": ssid.strip(),
                 "password": password,
             }),
@@ -92,7 +92,7 @@ def configure_site_wifi(client_address, ssid, password):
             "the YUTA-Setup hotspot should remain available."
         )
     return (
-        "Network settings saved. The Pi is switching to this Wi-Fi; this page may disconnect. "
+        "The Pi joined this Wi-Fi. This page may disconnect. "
         "Reconnect your phone to the selected network and check the connection status at the top."
     )
 
@@ -111,7 +111,7 @@ def scan_site_wifi(client_address):
             input=json.dumps({"action": "scan"}),
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=15,
             check=False,
         )
     except subprocess.TimeoutExpired as error:
@@ -318,7 +318,7 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
     </section>
     <details>
       <summary>Set up site Wi-Fi</summary>
-      <p>Scan for nearby WPA/WPA2-Personal Wi-Fi, choose a network, then enter its password. Hidden networks can be entered manually. Available only while connected to YUTA-Setup.</p>
+      <p>Scan for nearby WPA/WPA2-Personal Wi-Fi, choose a network, then enter its password. Hidden networks can be entered manually. Available only while connected to YUTA-Setup. Scanning uses recently seen networks for a faster result; wait a few seconds after enabling a hotspot before trying again.</p>
       <form id="wifi-form">
         <div class="network-row">
           <label>Available networks<select id="network-select" required><option value="">Scan for networks</option></select></label>
@@ -565,9 +565,15 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
     window.setInterval(refreshNetworkStatus, 15000);
     const scanNetworks = async () => {
       scanButton.disabled = true;
+      const previousLabel = scanButton.textContent;
+      scanButton.textContent = 'SCANNING...';
       networkStatus.textContent = 'Scanning nearby Wi-Fi networks...';
       try {
-        const response = await fetch('/api/wifi');
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), 18000);
+        let response;
+        try { response = await fetch('/api/wifi', { signal: controller.signal, cache: 'no-store' }); }
+        finally { window.clearTimeout(timeout); }
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Unable to scan Wi-Fi networks.');
         networkSelect.replaceChildren(new Option('Choose a network', ''));
@@ -582,9 +588,12 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
           ? 'Choose your network from the list.'
           : 'No networks found. Try scanning again or enter a hidden network manually.';
       } catch (error) {
-        networkStatus.textContent = error.message || 'Unable to scan Wi-Fi networks.';
+        networkStatus.textContent = error.name === 'AbortError'
+          ? 'Scanning is taking too long. Try again, or enter the network name manually.'
+          : (error.message || 'Unable to scan Wi-Fi networks.');
       } finally {
         scanButton.disabled = false;
+        scanButton.textContent = previousLabel;
       }
     };
     scanButton.addEventListener('click', scanNetworks);
@@ -602,11 +611,14 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
       const form = event.currentTarget;
       const button = form.querySelector('button[type="submit"]');
       button.disabled = true;
-      networkStatus.textContent = 'Connecting to the selected network...';
+      networkStatus.textContent = 'Checking the password and joining Wi-Fi. Keep this page open; it can take up to 30 seconds.';
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 35000);
       try {
         const response = await fetch('/api/wifi', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             ssid: manualNetwork.checked ? manualSsid.value : networkSelect.value,
             password: form.elements.password.value
@@ -617,8 +629,11 @@ CAMERA_PREVIEW_PAGE = b"""<!doctype html>
         form.reset();
         networkStatus.textContent = result.message;
       } catch (error) {
-        networkStatus.textContent = error.message || 'Unable to configure Wi-Fi.';
+        networkStatus.textContent = error.name === 'AbortError'
+          ? 'The request timed out. Check the connection status above; if the Pi is still on YUTA-Setup, try again.'
+          : (error.message || 'Unable to configure Wi-Fi.');
       } finally {
+        window.clearTimeout(timeout);
         button.disabled = false;
       }
     });
